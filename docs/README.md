@@ -8,6 +8,7 @@
 - [Interactive chat & studio](conversation-experience.md): syntax-highlighted code, clickable file chips, activity timelines, queue controls, inline prompt edits, and reviewed lessons.
 - [Multi-provider swarm (`/swarm`)](swarm.md): delegate subtasks and run parallel swarms across Bonsai Fast, Bonsai 27B, Claude Code, Codex, Antigravity, Muse, and Velum Bots.
 - [Bonsai 2 local GPU provider](bonsai.md): dual-server GPU setup (`:8080` + `:8090`), `<8GB` KV-cache automation profile, vision input, and 15-tool local MCP bridge (`:8081`).
+- [Token optimizer](token-optimizer.md): deterministic KV-cache prefix, Bonsai pre-compression, tool-output trimming, and FULL suite — ships as `src/tokenOptimizer.ts`.
 - [Troubleshooting and support](support.md): common problems and how to gather useful diagnostics.
 - [Data controls](data-controls.md): storage, retention, deletion, and uninstalling.
 - [App updates](updates.md): signed automatic updates and GitHub release automation.
@@ -22,6 +23,7 @@
 | [Bonsai 2 local GPU](bonsai.md) | Local ternary 27B + 4B servers, 262K / `<8GB` profiles, vision, and strict UTF-8 CLI bridge |
 | [Project context](project-context.md) | Workspace access probes, app context, and diagnostic attachments |
 | [Usage](usage.md) | Provider token counts, Claude plan windows, Bonsai reporting, and tok/s telemetry |
+| [Token optimizer](token-optimizer.md) | Deterministic prefix, Bonsai compression, trimmer, and FULL suite in `src/tokenOptimizer.ts` |
 | [Memory](memory.md) | Obsidian-ready shared/project Markdown notes, review queue, and context byte budgets |
 | [Bots](bots.md) | Named personas, `soul.md`/`agent.md`, private memory, cron schedules, and handoffs |
 | [Kanban](kanban.md) | Tasks, dependencies, bot assignments, Trash recovery, and GitHub issue bridging |

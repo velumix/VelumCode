@@ -44,3 +44,8 @@ artifacts/
 *.njsproj
 *.sln
 *.sw?
+
+# Python cache (legacy tools/token-optimizer prototype)
+__pycache__/
+*.py[cod]
+*$py.class
