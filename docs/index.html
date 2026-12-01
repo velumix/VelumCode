@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Velum Code — Your coding agents. Local &amp; cloud. One studio.</title>
+<meta name="description" content="A native Windows studio for Claude Code, Bonsai 2 Local GPU, OpenAI Codex, Google Antigravity, and Muse.">
+<link rel="icon" type="image/png" href="images/velum-mark.png">
+<style>
+  :root{
+    --bg:#0f1011; --panel:#18191c; --panel2:#1f2024; --line:#2b2d33;
+    --text:#e8eaed; --muted:#9aa3b2; --blue:#357ef4; --blue2:#6aa5ff;
+    --glass:rgba(255,255,255,.04); --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;line-height:1.55}
+  a{color:var(--blue2);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 20px}
+  header.nav{position:sticky;top:0;z-index:10;background:rgba(15,16,17,.88);
+    backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .nav-in{display:flex;align-items:center;gap:18px;padding:10px 0}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;color:var(--text)}
+  .brand:hover{text-decoration:none}
+  .brand img{width:26px;height:26px}
+  nav.links{margin-left:auto;display:flex;gap:16px;flex-wrap:wrap}
+  nav.links a{color:var(--muted);font-size:15px}
+  nav.links a:hover{color:var(--text)}
+  .hero{padding:64px 0 28px;text-align:center}
+  .hero img.mark{width:96px;height:96px}
+  .hero h1{font-size:44px;margin:14px 0 6px;letter-spacing:-.5px}
+  .hero .tag{font-size:19px;color:var(--muted);margin:0 auto;max-width:720px}
+  .cta{display:flex;gap:12px;justify-content:center;margin:26px 0 8px;flex-wrap:wrap}
+  .btn{display:inline-block;padding:12px 22px;border-radius:10px;font-weight:600;border:1px solid var(--line)}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  .btn.primary:hover{background:var(--blue2);text-decoration:none}
+  .btn.ghost{background:var(--glass);color:var(--text)}
+  .hero img.banner{width:100%;border-radius:var(--radius);border:1px solid var(--line);margin-top:26px}
+  .strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:30px 0}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;text-align:center}
+  .stat b{display:block;font-size:24px;color:#fff}
+  .stat span{color:var(--muted);font-size:14px}
+  section{padding:34px 0}
+  h2{font-size:28px;margin:0 0 8px}
+  .sub{color:var(--muted);max-width:760px}
+  table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:var(--radius);overflow:hidden}
+  th,td{border-bottom:1px solid var(--line);padding:11px 14px;text-align:left;font-size:15px}
+  th{background:var(--panel2)}
+  tr:last-child td{border-bottom:none}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:18px}
+  .card h3{margin:0 0 6px;font-size:17px}
+  .card p{margin:0;color:var(--muted);font-size:15px}
+  .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+  .shots figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:10px}
+  .shots img{width:100%;border-radius:8px;display:block}
+  .shots figcaption{color:var(--muted);font-size:14px;padding:8px 2px 2px}
+  .dl{background:linear-gradient(135deg,#14305e,#0f1011 70%);border:1px solid var(--line);
+    border-radius:var(--radius);padding:28px;text-align:center}
+  code{background:#0a0b0c;border:1px solid var(--line);border-radius:6px;padding:2px 7px;font-size:14px}
+  footer{border-top:1px solid var(--line);padding:26px 0 40px;color:var(--muted);font-size:14px}
+  footer .wrap{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  @media (max-width:640px){.hero h1{font-size:32px} nav.links{gap:10px;font-size:14px}}
+</style>
+</head>
+<body>
+<header class="nav"><div class="wrap nav-in">
+  <a class="brand" href="#"><img src="images/velum-mark.png" alt="Velum Code logo">Velum Code</a>
+  <nav class="links">
+    <a href="#providers">Providers</a><a href="#features">Features</a>
+    <a href="#screenshots">Screenshots</a><a href="#download">Download</a><a href="#docs">Docs</a>
+  </nav>
+</div></header>
+<main class="wrap">
+  <section class="hero">
+    <img class="mark" src="images/velum-mark.png" alt="Velum Code crystal V logo">
+    <h1>Velum Code</h1>
+    <p class="tag"><strong>Your coding agents. Local &amp; cloud. One studio.</strong><br>
+      A native Windows studio for five first-class coding providers — rich chat, Git diffs,
+      multi-agent swarms, embedded terminals, bot teams, and phone remote control.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/velumix/VelumCode/releases">Get VelumCode</a>
+      <a class="btn ghost" href="https://github.com/velumix/VelumCode">GitHub repository</a>
+    </div>
+    <img class="banner" src="images/velum-hero-banner.png" alt="Velum Code artwork">
+    <div class="strip">
+      <div class="stat"><b>5</b><span>native providers</span></div>
+      <div class="stat"><b>2–6</b><span>parallel swarm workers</span></div>
+      <div class="stat"><b>220+</b><span>UI &amp; accessibility specs</span></div>
+      <div class="stat"><b>300+</b><span>Rust tests in CI</span></div>
+      <div class="stat"><b>1 / 3 / 8 KB</b><span>memory vault budgets</span></div>
+    </div>
+  </section>
+
+  <section id="providers">
+    <h2>Five native providers</h2>
+    <p class="sub">Run any combination in parallel tabs with separate sessions and drafts.
+       Selectors load each provider's model catalog and reasoning levels, and remember your
+       preferences per provider.</p>
+    <table>
+      <tr><th>Provider</th><th>CLI command</th><th>Setup</th></tr>
+      <tr><td><strong>Claude Code</strong></td><td><code>claude</code></td><td>Sign in via browser subscription (<code>claude auth login</code>) or console API mode</td></tr>
+      <tr><td><strong>Bonsai 2 · Local GPU</strong></td><td><code>bonsai</code></td><td>100% local: Bonsai-2-27B on <code>:8080</code> + Bonsai-2-4B fast worker on <code>:8090</code>, 15-tool MCP bridge on <code>:8081</code></td></tr>
+      <tr><td><strong>OpenAI Codex</strong></td><td><code>codex</code></td><td><a href="https://developers.openai.com/codex/cli/">Install Codex CLI</a> and sign in with your ChatGPT or API account</td></tr>
+      <tr><td><strong>Google Antigravity</strong></td><td><code>agy</code></td><td><a href="https://antigravity.google/docs/getting-started?tab=cli">Install Antigravity CLI</a>, pick Antigravity, click Sign in</td></tr>
+      <tr><td><strong>Muse</strong></td><td><code>muse</code></td><td>Uses your installed Muse CLI session and account</td></tr>
+    </table>
+    <p class="sub">Switching providers opens a dedicated conversation in the same workspace while
+       preserving existing tabs, terminals, and drafts. Every tab also includes an embedded
+       <strong>Terminal</strong> over Windows ConPTY for direct interactive CLI usage.</p>
+  </section>
+
+  <section id="features">
+    <h2>What's in the studio</h2>
+    <p class="sub">One native Windows app that stays alive in the tray, notifies you when
+       background turns finish, and connects local GPU models alongside frontier cloud CLIs.</p>
+    <div class="grid">
+      <div class="card"><h3>Multi-provider /swarm</h3><p>Delegate sub-tasks or fan out 2–6 concurrent workers across providers and Velum Bots, with Council reviews and shared swarm boards.</p></div>
+      <div class="card"><h3>Bot teams &amp; Kanban cron jobs</h3><p>Named bots with avatars, <code>soul.md</code>, <code>agent.md</code>, private Markdown vaults, and scheduled Kanban automation with handoffs.</p></div>
+      <div class="card"><h3>Markdown Memory Vault</h3><p>Obsidian-compatible project and shared notes with review queue, pinning, and strict 1 / 3 / 8 KB context budgets.</p></div>
+      <div class="card"><h3>Split Studio &amp; GitHub Hub</h3><p>Stream / Split / Dashboard views with unified and side-by-side diffs, live tool logs, token telemetry, PRs and Issues.</p></div>
+      <div class="card"><h3>Phone companion</h3><p>Android APK plus mobile web over Tailscale HTTPS (<code>:8443</code>) or USB, sharing live transcripts, queues, boards, and bots.</p></div>
+      <div class="card"><h3>Plugins &amp; Skills</h3><p>Build tools with the TypeScript plugin SDK, or browse and install GitHub <code>SKILL.md</code> packs per chat or per bot.</p></div>
+      <div class="card"><h3>Close to tray &amp; notifications</h3><p>Closing the window hides Velum Code to the tray while agents, schedules, and phone connections keep running and notify on completion.</p></div>
+      <div class="card"><h3>Token optimizer</h3><p>Deterministic KV-cache prefix, Bonsai pre-compression, and tool-output trimming keep large contexts cheap.</p></div>
+    </div>
+  </section>
+
+  <section id="screenshots">
+    <h2>Screenshots</h2>
+    <p class="sub">The desktop studio, workspace boards, memory vault, and phone views.</p>
+    <div class="shots">
+      <figure><img src="images/musecode-welcome.png" alt="Studio welcome"><figcaption>Studio welcome with conversation sidebar and composer.</figcaption></figure>
+      <figure><img src="images/musecode-conversation.png" alt="Conversation"><figcaption>Rich conversation with file pills and diff cards.</figcaption></figure>
+      <figure><img src="images/bots.png" alt="Bots"><figcaption>Named bot profiles with provider preferences and private memory.</figcaption></figure>
+      <figure><img src="images/memory-desktop.png" alt="Memory vault"><figcaption>Markdown Memory Vault editor.</figcaption></figure>
+      <figure><img src="images/kanban-desktop.png" alt="Kanban board"><figcaption>Workspace Kanban with bot scheduling.</figcaption></figure>
+      <figure><img src="images/settings-themes.png" alt="Themes"><figcaption>Twelve dark/light themes with Crystal Glass controls.</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="download">
+    <div class="dl">
+      <h2>Get Velum Code</h2>
+      <p class="sub" style="margin:0 auto 18px">Requirements: Windows x64 and at least one supported CLI
+        (or a local Bonsai 2 setup). Signed GitHub Releases verify installer signatures, install
+        silently, and reopen with your tabs and drafts preserved.</p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/velumix/VelumCode/releases">Download the latest release</a>
+        <a class="btn ghost" href="https://github.com/velumix/VelumCode/actions/workflows/windows.yml">Windows CI preview artifact</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="docs">
+    <h2>Documentation</h2>
+    <div class="grid">
+      <div class="card"><h3><a href="getting-started.md">Getting started</a></h3><p>Install, connect providers, pick a workspace, run your first turn.</p></div>
+      <div class="card"><h3><a href="swarm.md">Swarm</a></h3><p>Roster selection, Council Compare, and shared swarm boards.</p></div>
+      <div class="card"><h3><a href="bonsai.md">Bonsai 2 local GPU</a></h3><p>Dual-server setup, <code>&lt;8GB</code> KV profile, vision, and MCP bridge.</p></div>
+      <div class="card"><h3><a href="memory.md">Memory vault</a></h3><p>Obsidian-ready notes, review queue, and byte budgets.</p></div>
+      <div class="card"><h3><a href="bots.md">Bots</a></h3><p>Personas, private memory, cron schedules, and handoffs.</p></div>
+      <div class="card"><h3><a href="kanban.md">Kanban</a></h3><p>Tasks, dependencies, bot assignments, and Trash recovery.</p></div>
+      <div class="card"><h3><a href="remote-access.md">Remote access</a></h3><p>Phone pairing via Tailscale HTTPS or USB cable.</p></div>
+      <div class="card"><h3><a href="appearance.md">Appearance</a></h3><p>Themes, Crystal Glass sliders, typography, and layout.</p></div>
+    </div>
+  </section>
+</main>
+<footer><div class="wrap">
+  <span>Created by <a href="https://github.com/velumix">Velumix</a> · <a href="https://github.com/velumix/VelumCode">velumix/VelumCode</a></span>
+  <span style="margin-left:auto"><a href="updates.md">App updates</a> · <a href="support.md">Support</a></span>
+</div></footer>
+<script>
+  // Active nav highlight on scroll + smooth in-page anchors (small progressive JS).
+  const links = [...document.querySelectorAll('nav.links a')];
+  const ids = links.map(a => a.getAttribute('href'));
+  addEventListener('scroll', () => {
+    let current = ids[0];
+    for (const id of ids) {
+      const el = document.querySelector(id);
+      if (el && el.getBoundingClientRect().top < 140) current = id;
+    }
+    links.forEach(a => a.style.color = a.getAttribute('href') === current ? '#e8eaed' : '');
+  }, { passive: true });
+</script>
+</body>
+</html>
