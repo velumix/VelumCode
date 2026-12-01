@@ -186,10 +186,11 @@ impl Browser {
     pub fn start() -> Result<Self, String> {
         let candidates = chromium_candidates();
         if candidates.is_empty() {
-            return Err("Install Brave, Microsoft Edge or Google Chrome for the headed browser.".into());
+            return Err(
+                "Install Brave, Microsoft Edge or Google Chrome for the headed browser.".into(),
+            );
         }
-        let node =
-            node().ok_or("Node.js 22 or newer is required for the headed browser.")?;
+        let node = node().ok_or("Node.js 22 or newer is required for the headed browser.")?;
         let mut version = Command::new(&node);
         version.arg("--version");
         hidden(&mut version);

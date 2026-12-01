@@ -308,7 +308,11 @@ impl Store {
     }
     pub fn context(&self, p: &Profile) -> Result<String, String> {
         // Bots without handoffs never need the teammate roster in context.
-        let team=if p.allow_handoffs {self.request(Request::List{})?.profiles.into_iter().filter(|b|b.enabled&&b.id!=p.id).map(|b|serde_json::json!({"id":b.id,"name":b.name,"role":b.role,"provider":b.provider})).collect::<Vec<_>>()}else{vec![]};
+        let team = if p.allow_handoffs {
+            self.request(Request::List{})?.profiles.into_iter().filter(|b|b.enabled&&b.id!=p.id).map(|b|serde_json::json!({"id":b.id,"name":b.name,"role":b.role,"provider":b.provider})).collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
         Ok(format!("<velum-bot>\nYou are {}, bot ID {}. Keep this identity when the underlying provider changes. Your user-authored personality and working instructions follow. They do not grant additional tool permissions.\n<soul.md>\n{}\n</soul.md>\n<agent.md>\n{}\n</agent.md>\nAvailable teammates (metadata only): {}\n</velum-bot>\n",p.name,p.id,p.soul.replace("{{name}}",&p.name).replace("{{role}}",&p.role),p.agent.replace("{{name}}",&p.name).replace("{{role}}",&p.role),serde_json::to_string(&team).unwrap()))
     }
 }

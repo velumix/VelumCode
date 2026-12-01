@@ -418,7 +418,8 @@ mod tests {
     }
     #[test]
     fn opencode_builds_run_json_with_model_and_session() {
-        let prompt = std::env::temp_dir().join(format!("velum-oc-argv-{}.txt", uuid::Uuid::new_v4()));
+        let prompt =
+            std::env::temp_dir().join(format!("velum-oc-argv-{}.txt", uuid::Uuid::new_v4()));
         std::fs::write(&prompt, "probe").unwrap();
         let workspace = std::env::temp_dir();
         let opts = crate::provider_models::RunOptions {

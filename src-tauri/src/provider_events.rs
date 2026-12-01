@@ -848,10 +848,7 @@ impl Stream {
                         text: bounded(&crate::events::tool_output(&serde_json::json!(output))),
                     });
                 }
-                let status = state["status"]
-                    .as_str()
-                    .unwrap_or("completed")
-                    .to_string();
+                let status = state["status"].as_str().unwrap_or("completed").to_string();
                 events.push(Event::ToolEnd {
                     task_id,
                     status: if status.is_empty() {
@@ -889,10 +886,7 @@ impl Stream {
             "error" => vec![end(
                 "failed",
                 None,
-                Some(format!(
-                    "OpenCode: {}",
-                    text(&value["error"], "message")
-                )),
+                Some(format!("OpenCode: {}", text(&value["error"], "message"))),
             )],
             _ => vec![],
         }
@@ -1157,7 +1151,10 @@ mod tests {
         let mut stream = Stream::new(Provider::OpenCode);
         let events = stream.fold_line(r#"{"type":"step_start","timestamp":1796165879972,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_a","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"step-start"}}"#);
         assert!(matches!(&events[0], Event::Activity { .. }));
-        assert_eq!(stream.session_id.as_deref(), Some("ses_dcc2bc02dffeWmYBMzWt1QBnvX"));
+        assert_eq!(
+            stream.session_id.as_deref(),
+            Some("ses_dcc2bc02dffeWmYBMzWt1QBnvX")
+        );
         let text_line = r#"{"type":"text","timestamp":1796165880004,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_b","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"text","text":"OK","time":{"start":1796165879985,"end":1796165880004}}}"#;
         let events = stream.fold_line(text_line);
         assert!(matches!(&events[0], Event::AssistantDelta { text } if text == "OK"));
@@ -1168,11 +1165,15 @@ mod tests {
         assert!(matches!(&events[2], Event::ToolEnd { status, .. } if status == "completed"));
         let finish = r#"{"type":"step_finish","timestamp":1796165880015,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_d","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":4504,"output":12,"reasoning":1,"cache":{"read":4096,"write":0}}}}"#;
         let events = stream.fold_line(finish);
-        assert!(matches!(&events[0], Event::Usage { turn: Some(turn), .. } if turn.input_tokens == Some(4504) && turn.output_tokens == Some(12) && turn.cached_input_tokens == Some(4096) && turn.reasoning_output_tokens == Some(1)));
+        assert!(
+            matches!(&events[0], Event::Usage { turn: Some(turn), .. } if turn.input_tokens == Some(4504) && turn.output_tokens == Some(12) && turn.cached_input_tokens == Some(4096) && turn.reasoning_output_tokens == Some(1))
+        );
         assert!(matches!(&events[1], Event::TurnEnd { status, .. } if status == "completed"));
         let free_limit = r#"{"type":"error","timestamp":1796166407271,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","error":{"type":"provider.free-limit","message":"Free usage limit reached.","status":429}}"#;
         let events = stream.fold_line(free_limit);
-        assert!(matches!(&events[0], Event::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason.contains("Free usage limit")));
+        assert!(
+            matches!(&events[0], Event::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason.contains("Free usage limit"))
+        );
     }
     #[test]
     fn muse_usage_root_id_is_captured_only_from_valid_root_lifecycle() {

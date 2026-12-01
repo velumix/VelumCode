@@ -600,9 +600,7 @@ fn call(inner: &Inner, scope: &Scope, name: &str, args: &Value) -> Result<Value,
         }
         name if name.starts_with("browser_") => {
             let mut browser = headed_browser().lock().unwrap();
-            let dead = browser
-                .as_mut()
-                .is_some_and(|b| !b.is_alive());
+            let dead = browser.as_mut().is_some_and(|b| !b.is_alive());
             if browser.is_none() || dead {
                 if name != "browser_open" {
                     return Err("Use browser_open to create a browser tab first.".into());

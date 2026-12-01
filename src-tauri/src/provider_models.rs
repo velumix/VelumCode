@@ -601,9 +601,12 @@ fn parse_opencode_models(output: &str) -> Vec<Model> {
         if id.is_empty()
             || !id.contains('/')
             || id.starts_with('-')
-            || (RunOptions { model: id.into(), reasoning: String::new() })
-                .validate(Provider::OpenCode)
-                .is_err()
+            || (RunOptions {
+                model: id.into(),
+                reasoning: String::new(),
+            })
+            .validate(Provider::OpenCode)
+            .is_err()
         {
             continue;
         }
@@ -642,9 +645,9 @@ fn discover_opencode() -> Result<Catalog, String> {
         let _ = tx.send(data);
     });
     let deadline = Instant::now() + Duration::from_secs(20);
-    let output = rx.recv_timeout(Duration::from_secs(20)).map_err(|_| {
-        "OpenCode took too long to list models. Refresh to try again."
-    })?;
+    let output = rx
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "OpenCode took too long to list models. Refresh to try again.")?;
     let status = loop {
         if let Some(status) = process
             .0
@@ -1104,16 +1107,18 @@ mod tests {
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].id, "opencode/big-pickle");
         assert!(models.iter().all(|m| m.efforts.is_empty()));
-        assert!(
-            RunOptions { model: "opencode/big-pickle".into(), reasoning: "high".into() }
-                .validate(Provider::OpenCode)
-                .is_err()
-        );
-        assert!(
-            RunOptions { model: "opencode/big-pickle".into(), reasoning: String::new() }
-                .validate(Provider::OpenCode)
-                .is_ok()
-        );
+        assert!(RunOptions {
+            model: "opencode/big-pickle".into(),
+            reasoning: "high".into()
+        }
+        .validate(Provider::OpenCode)
+        .is_err());
+        assert!(RunOptions {
+            model: "opencode/big-pickle".into(),
+            reasoning: String::new()
+        }
+        .validate(Provider::OpenCode)
+        .is_ok());
         let defaults = resolve_defaults(&models, RunOptions::default());
         assert_eq!(defaults.model, "opencode/big-pickle");
         assert!(defaults.reasoning.is_empty());
@@ -1125,7 +1130,12 @@ mod tests {
         assert_eq!(models[0].label, "Gemini Test");
         assert_eq!(models[0].efforts, vec!["medium", "high", "xhigh"]);
         assert!(models[1].efforts.is_empty());
-        assert!(RunOptions { model: "gemini-test-high".into(), reasoning: "xhigh".into() }.validate(Provider::Antigravity).is_ok());
+        assert!(RunOptions {
+            model: "gemini-test-high".into(),
+            reasoning: "xhigh".into()
+        }
+        .validate(Provider::Antigravity)
+        .is_ok());
     }
     #[test]
     fn options_are_data_and_use_each_cli_flag() {
