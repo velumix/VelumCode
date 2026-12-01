@@ -73,6 +73,8 @@ export interface BotRun {
   output: string;
   detail: string;
   max_minutes: number;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
 }
 export interface AutomationView {
   enabled: boolean;

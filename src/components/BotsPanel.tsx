@@ -46,6 +46,21 @@ type Props = {
   openMemory?: (id: string) => Promise<void>;
   skills?: InstalledSkill[];
 };
+function runMinutes(run: { started_at: number; finished_at: number | null }): number {
+  const end = run.finished_at ?? Date.now() / 1000;
+  return Math.max(0, (end - run.started_at) / 60);
+}
+function runLabel(run: { started_at: number; finished_at: number | null; max_minutes: number }): string {
+  const mins = runMinutes(run);
+  const shown = mins < 1 ? "<1m" : `${Math.round(mins)}m`;
+  return `${shown} of ${run.max_minutes}m`;
+}
+function tokenLabel(run: { input_tokens?: number | null; output_tokens?: number | null }): string {
+  const parts: string[] = [];
+  if (run.input_tokens != null) parts.push(`${run.input_tokens.toLocaleString()} in`);
+  if (run.output_tokens != null) parts.push(`${run.output_tokens.toLocaleString()} out`);
+  return parts.join(" · ");
+}
 export default function BotsPanel(props: Props) {
   const { request, automation, readOnly = false } = props;
   const [view, setView] = useState(cleanView);
@@ -963,7 +978,8 @@ export default function BotsPanel(props: Props) {
                         {result.workspace?.replace(/^\\\\\?\\/, "")}
                         <br />
                         {result.bot_name} · {providerNames[result.provider]} ·{" "}
-                        {result.status} · {when(result.started_at)}
+                        {result.status} · {when(result.started_at)} · <strong>{runLabel(result)}</strong>
+                        {tokenLabel(result) && ` · ${tokenLabel(result)}`}
                       </p>
                       {result.detail && (
                         <p
@@ -1012,8 +1028,19 @@ export default function BotsPanel(props: Props) {
                             <strong>{run.task}</strong>
                             <small>
                               {run.bot_name} · {providerNames[run.provider]} ·{" "}
-                              {when(run.started_at)}
+                              {when(run.started_at)} · {runLabel(run)}
+                              {tokenLabel(run) && ` · ${tokenLabel(run)}`}
                             </small>
+                            {run.max_minutes > 0 && (
+                              <span
+                                className={`bot-run-budget${
+                                  runMinutes(run) >= run.max_minutes ? " critical" : runMinutes(run) >= run.max_minutes * 0.75 ? " warning" : ""
+                                }`}
+                                aria-hidden="true"
+                              >
+                                <span style={{ width: `${Math.min(100, (runMinutes(run) / run.max_minutes) * 100)}%` }} />
+                              </span>
+                            )}
                           </span>
                           <span className={`bot-run-status ${run.status}`}>
                             {run.detail.startsWith('Waiting for your response.') ? 'awaiting response' : run.status}

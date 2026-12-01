@@ -94,6 +94,10 @@ pub struct Run {
     pub output: String,
     pub detail: String,
     pub max_minutes: u32,
+    #[serde(default)]
+    pub input_tokens: Option<u64>,
+    #[serde(default)]
+    pub output_tokens: Option<u64>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -684,6 +688,8 @@ fn start(app: &tauri::AppHandle, id: &str, manual: bool) -> Result<(), String> {
             output: String::new(),
             detail: String::new(),
             max_minutes: profile.max_minutes,
+            input_tokens: None,
+            output_tokens: None,
         });
         Ok(true)
     })?;
@@ -716,7 +722,7 @@ fn start(app: &tauri::AppHandle, id: &str, manual: bool) -> Result<(), String> {
         Ok::<(), String>(())
     })();
     if let Err(error) = launch {
-        finish(app, &session_id, "failed", "", Some(error.clone()))?;
+        finish(app, &session_id, "failed", "", Some(error.clone()), None)?;
         return Err(error);
     }
     Ok(())
@@ -727,6 +733,7 @@ pub fn finish(
     status: &str,
     output: &str,
     detail: Option<String>,
+    usage: Option<&crate::provider_usage::TurnUsage>,
 ) -> Result<(), String> {
     let store = app.state::<Store>();
     let Some(run) = store
@@ -761,6 +768,8 @@ pub fn finish(
             r.output = shorten(output, 16000);
             r.detail = shorten(detail.as_deref().unwrap_or(""), 2000);
             r.finished_at = Some(now());
+            r.input_tokens = usage.and_then(|u| u.input_tokens);
+            r.output_tokens = usage.and_then(|u| u.output_tokens);
         }
         if let Some(j) = s
             .jobs

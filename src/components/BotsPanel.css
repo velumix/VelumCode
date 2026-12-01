@@ -445,6 +445,25 @@
   font-size: calc(11px * var(--ui-scale));
   text-transform: capitalize;
 }
+.bot-run-budget {
+  display: block;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--panel);
+  overflow: hidden;
+  margin-top: 6px;
+}
+.bot-run-budget > span {
+  display: block;
+  height: 100%;
+  background: var(--accent, #357ef4);
+}
+.bot-run-budget.warning > span {
+  background: #e8b64c;
+}
+.bot-run-budget.critical > span {
+  background: #e56060;
+}
 .bot-run-status.completed {
   color: var(--text);
 }
