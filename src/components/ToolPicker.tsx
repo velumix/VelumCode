@@ -40,8 +40,8 @@ const CAPABILITY_ITEMS: { key: keyof Permissions; label: string; hint: string }[
   },
   {
     key: "browser",
-    label: "Headless browser preview",
-    hint: "Edge/Chrome browser_open, snapshot, click/fill actions & screenshots",
+    label: "Headed browser (watch & take over)",
+    hint: "Brave/Edge/Chrome browser_open, snapshot, click/fill actions & screenshots",
   },
   {
     key: "native_screenshot",
@@ -56,7 +56,7 @@ const CAPABILITY_ITEMS: { key: keyof Permissions; label: string; hint: string }[
   {
     key: "swarm",
     label: "Multi-provider swarm delegation",
-    hint: "Delegate subtasks or run /swarm across Codex, Claude, Antigravity, Muse, Bonsai Fast, and Velum Bots",
+    hint: "Delegate subtasks or run /swarm across Codex, Claude, Antigravity, Muse, OpenCode, Bonsai Fast, and Velum Bots",
   },
 ];
 

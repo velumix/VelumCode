@@ -68,6 +68,12 @@ const BUILTIN_TARGETS: BuiltinTarget[] = [
     detail: "Velum Muse CLI worker",
     requiresProvider: "muse",
   },
+  {
+    id: "opencode",
+    label: "OpenCode",
+    detail: "Open-source multi-model CLI worker (opencode)",
+    requiresProvider: "opencode",
+  },
 ];
 
 export default function SwarmPicker({

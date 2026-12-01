@@ -1,5 +1,5 @@
-export type Provider = "muse" | "codex" | "claude" | "antigravity" | "bonsai";
-export const providerNames: Record<Provider, string> = { muse: "Muse", codex: "Codex", claude: "Claude", antigravity: "Antigravity", bonsai: "Bonsai" };
+export type Provider = "muse" | "codex" | "claude" | "antigravity" | "bonsai" | "opencode";
+export const providerNames: Record<Provider, string> = { muse: "Muse", codex: "Codex", claude: "Claude", antigravity: "Antigravity", bonsai: "Bonsai", opencode: "OpenCode" };
 export interface RunOptions { model: string; reasoning: string }
 export const defaultOptions: RunOptions = { model: "", reasoning: "" };
 export interface ModelInfo { id: string; label: string; description: string; efforts: string[]; default_effort: string; is_default?: boolean }

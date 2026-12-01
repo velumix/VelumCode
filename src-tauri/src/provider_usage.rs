@@ -134,6 +134,19 @@ pub fn antigravity_step(value: &Value) -> Option<TurnUsage> {
     (usage.input_tokens.is_some() || usage.output_tokens.is_some()).then_some(usage)
 }
 
+/// `opencode run --format json` step-finish `tokens` shape.
+pub fn opencode_step(value: &Value) -> Option<TurnUsage> {
+    let tokens = &value["tokens"];
+    let usage = TurnUsage {
+        input_tokens: counter(&tokens["input"]),
+        cached_input_tokens: counter(&tokens["cache"]["read"]),
+        output_tokens: counter(&tokens["output"]),
+        reasoning_output_tokens: counter(&tokens["reasoning"]),
+        elapsed_ms: None,
+    };
+    (usage.input_tokens.is_some() || usage.output_tokens.is_some()).then_some(usage)
+}
+
 pub fn claude_turn(value: &Value) -> Option<TurnUsage> {
     let source = if value["usage"].is_object() {
         &value["usage"]

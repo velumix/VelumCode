@@ -314,10 +314,10 @@ impl Stream {
         }
     }
     fn remember(&mut self, value: &Value) {
-        if let Some(id) = value
-            .as_str()
-            .filter(|id| uuid::Uuid::parse_str(id).is_ok())
-        {
+        if let Some(id) = value.as_str().filter(|id| {
+            // Muse/Codex use UUID session ids; OpenCode uses `ses_…`.
+            uuid::Uuid::parse_str(id).is_ok() || id.starts_with("ses_")
+        }) {
             self.session_id = Some(id.into());
         }
     }
@@ -361,6 +361,7 @@ impl Stream {
             Provider::Codex => self.codex(value),
             Provider::Claude => self.claude(value),
             Provider::Antigravity | Provider::Bonsai => self.antigravity(value),
+            Provider::OpenCode => self.opencode(value),
             Provider::Muse => self.muse.fold_line(&value.to_string()),
         }
     }
@@ -810,6 +811,92 @@ impl Stream {
             _ => vec![],
         }
     }
+    /// `opencode run --format json`: step_start / text / tool_use /
+    /// step_finish(records carry `sessionID` + `part`).
+    fn opencode(&mut self, value: Value) -> Vec<Event> {
+        self.remember(&value["sessionID"]);
+        let part = &value["part"];
+        match value["type"].as_str().unwrap_or_default() {
+            "step_start" => vec![Event::Activity {
+                text: "Thinking…".into(),
+            }],
+            "text" => {
+                let full = text(part, "text");
+                let addition = self.append(&text(part, "id"), full);
+                if addition.is_empty() {
+                    vec![]
+                } else {
+                    vec![Event::AssistantDelta { text: addition }]
+                }
+            }
+            "tool_use" => {
+                let task_id = text(part, "id");
+                let name = text(part, "tool");
+                let state = &part["state"];
+                let detail = text(state, "title");
+                let detail = (!detail.is_empty()).then_some(detail);
+                let mut events = vec![Event::ToolStart {
+                    task_id: task_id.clone(),
+                    name,
+                    detail,
+                }];
+                let output = state["output"].as_str().unwrap_or_default().to_string();
+                if !output.is_empty() {
+                    events.push(Event::ToolResult {
+                        task_id: Some(task_id.clone()),
+                        call_id: None,
+                        text: bounded(&crate::events::tool_output(&serde_json::json!(output))),
+                    });
+                }
+                let status = state["status"]
+                    .as_str()
+                    .unwrap_or("completed")
+                    .to_string();
+                events.push(Event::ToolEnd {
+                    task_id,
+                    status: if status.is_empty() {
+                        "completed".into()
+                    } else {
+                        status
+                    },
+                    reason: None,
+                });
+                events
+            }
+            "step_finish" => {
+                let usage = crate::provider_usage::opencode_step(part);
+                let mut events = vec![];
+                if let Some(turn) = usage {
+                    events.push(Event::Usage {
+                        context: None,
+                        turn: Some(turn),
+                    });
+                }
+                if part["reason"] == "stop" {
+                    events.push(end("completed", None, None));
+                } else if part["reason"] != "tool-calls" && !part["reason"].is_null() {
+                    events.push(end(
+                        "failed",
+                        None,
+                        Some(format!(
+                            "OpenCode step ended with reason {:?}.",
+                            part["reason"].as_str().unwrap_or("unknown")
+                        )),
+                    ));
+                }
+                events
+            }
+            "error" => vec![end(
+                "failed",
+                None,
+                Some(format!(
+                    "OpenCode: {}",
+                    text(&value["error"], "message")
+                )),
+            )],
+            _ => vec![],
+        }
+    }
     fn antigravity(&mut self, value: Value) -> Vec<Event> {
         match value["event"].as_str().unwrap_or_default() {
             "init" => {
@@ -1063,6 +1150,29 @@ mod tests {
         assert!(
             matches!(&fresh.fold_line(r#"{"event":"result","result":{"status":"SUCCESS","num_turns":1,"usage":{"output_tokens":30}}}"#)[0], Event::Usage {turn:Some(turn),..} if turn.output_tokens == Some(30))
         );
+    }
+    #[test]
+    fn opencode_folds_text_tools_usage_and_session() {
+        // Real `opencode run --format json` lines (v2.4.3).
+        let mut stream = Stream::new(Provider::OpenCode);
+        let events = stream.fold_line(r#"{"type":"step_start","timestamp":1796165879972,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_a","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"step-start"}}"#);
+        assert!(matches!(&events[0], Event::Activity { .. }));
+        assert_eq!(stream.session_id.as_deref(), Some("ses_dcc2bc02dffeWmYBMzWt1QBnvX"));
+        let text_line = r#"{"type":"text","timestamp":1796165880004,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_b","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"text","text":"OK","time":{"start":1796165879985,"end":1796165880004}}}"#;
+        let events = stream.fold_line(text_line);
+        assert!(matches!(&events[0], Event::AssistantDelta { text } if text == "OK"));
+        let tool_line = r#"{"type":"tool_use","timestamp":1796165907286,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"partID":"prt_c","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"tool","id":"call_8157","tool":"read","state":{"status":"completed","input":{"path":"probe.txt"},"output":"1: hello-probe","title":"read"}}}"#;
+        let events = stream.fold_line(tool_line);
+        assert_eq!(events.len(), 3);
+        assert!(matches!(&events[0], Event::ToolStart { name, .. } if name == "read"));
+        assert!(matches!(&events[2], Event::ToolEnd { status, .. } if status == "completed"));
+        let finish = r#"{"type":"step_finish","timestamp":1796165880015,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","part":{"id":"prt_d","sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","messageID":"msg_a","type":"step-finish","reason":"stop","cost":0,"tokens":{"input":4504,"output":12,"reasoning":1,"cache":{"read":4096,"write":0}}}}"#;
+        let events = stream.fold_line(finish);
+        assert!(matches!(&events[0], Event::Usage { turn: Some(turn), .. } if turn.input_tokens == Some(4504) && turn.output_tokens == Some(12) && turn.cached_input_tokens == Some(4096) && turn.reasoning_output_tokens == Some(1)));
+        assert!(matches!(&events[1], Event::TurnEnd { status, .. } if status == "completed"));
+        let free_limit = r#"{"type":"error","timestamp":1796166407271,"sessionID":"ses_dcc2bc02dffeWmYBMzWt1QBnvX","error":{"type":"provider.free-limit","message":"Free usage limit reached.","status":429}}"#;
+        let events = stream.fold_line(free_limit);
+        assert!(matches!(&events[0], Event::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason.contains("Free usage limit")));
     }
     #[test]
     fn muse_usage_root_id_is_captured_only_from_valid_root_lifecycle() {

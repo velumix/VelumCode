@@ -36,12 +36,14 @@ impl RunOptions {
         if !self.reasoning.is_empty()
             && (!EFFORTS.contains(&self.reasoning.as_str())
                 || (provider == Provider::Antigravity
-                    && !["low", "medium", "high", "max"].contains(&self.reasoning.as_str()))
+                    && !["low", "medium", "high", "xhigh", "max"].contains(&self.reasoning.as_str()))
                 || (provider == Provider::Claude
                     && !["low", "medium", "high", "xhigh", "max"]
                         .contains(&self.reasoning.as_str()))
                 || (provider == Provider::Bonsai
-                    && !["none", "low", "medium", "xhigh"].contains(&self.reasoning.as_str())))
+                    && !["none", "low", "medium", "xhigh"].contains(&self.reasoning.as_str()))
+                // OpenCode selects depth by model, not by effort flag.
+                || provider == Provider::OpenCode)
         {
             return Err("This provider does not support that reasoning level.".into());
         }
@@ -62,16 +64,19 @@ impl RunOptions {
             args.extend(["--model".into(), self.model.clone()]);
         }
         if !self.reasoning.is_empty() {
-            args.extend(match provider {
-                Provider::Muse => ["--reasoning-effort".into(), self.reasoning.clone()],
+            args.extend::<Vec<String>>(match provider {
+                Provider::Muse => ["--reasoning-effort".into(), self.reasoning.clone()].to_vec(),
                 Provider::Codex => [
                     "-c".into(),
                     // TOML literal quotes survive Windows PowerShell and .cmd shims.
                     format!("model_reasoning_effort='{}'", self.reasoning),
-                ],
+                ]
+                .to_vec(),
                 Provider::Antigravity | Provider::Claude | Provider::Bonsai => {
-                    ["--effort".into(), self.reasoning.clone()]
+                    ["--effort".into(), self.reasoning.clone()].to_vec()
                 }
+                // Unreachable: validate() rejects OpenCode reasoning.
+                Provider::OpenCode => vec![],
             });
         }
         args
@@ -299,7 +304,7 @@ fn parse_agy_models(output: &str) -> Vec<Model> {
         {
             continue;
         }
-        let effort = ["low", "medium", "high", "max"]
+        let effort = ["low", "medium", "high", "xhigh", "max"]
             .into_iter()
             .find(|e| id.ends_with(&format!("-{e}")));
         let family = effort
@@ -317,7 +322,11 @@ fn parse_agy_models(output: &str) -> Vec<Model> {
             }
         }
         let label = if let Some(effort) = effort {
-            let suffix = format!(" ({})", effort_label(effort));
+            let suffix = if effort == "xhigh" {
+                " (XHigh)".to_string()
+            } else {
+                format!(" ({})", effort_label(effort))
+            };
             label.strip_suffix(&suffix).unwrap_or(label)
         } else {
             label
@@ -584,7 +593,88 @@ fn discover_bonsai() -> Result<Catalog, String> {
         models,
     })
 }
+/// `opencode models` prints one `provider/model` id per line.
+fn parse_opencode_models(output: &str) -> Vec<Model> {
+    let mut result: Vec<Model> = vec![];
+    for line in output.lines().take(1000) {
+        let id = line.trim();
+        if id.is_empty()
+            || !id.contains('/')
+            || id.starts_with('-')
+            || (RunOptions { model: id.into(), reasoning: String::new() })
+                .validate(Provider::OpenCode)
+                .is_err()
+        {
+            continue;
+        }
+        if result.iter().any(|m: &Model| m.id == id) {
+            continue;
+        }
+        result.push(Model {
+            label: id.into(),
+            id: id.into(),
+            description: String::new(),
+            efforts: vec![],
+            default_effort: String::new(),
+            is_default: false,
+        });
+    }
+    result
+}
+
+fn discover_opencode() -> Result<Catalog, String> {
+    let mut cmd = command(Provider::OpenCode)?;
+    cmd.arg("models").stdin(Stdio::null());
+    let mut process = Process(
+        crate::child_process::Child::spawn(&mut cmd)
+            .map_err(|_| "Could not load OpenCode models.")?,
+    );
+    let mut out = process
+        .0
+        .stdout
+        .take()
+        .ok_or("Model output unavailable.")?
+        .take(1024 * 1024);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut data = String::new();
+        let _ = out.read_to_string(&mut data);
+        let _ = tx.send(data);
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let output = rx.recv_timeout(Duration::from_secs(20)).map_err(|_| {
+        "OpenCode took too long to list models. Refresh to try again."
+    })?;
+    let status = loop {
+        if let Some(status) = process
+            .0
+            .try_wait()
+            .map_err(|_| "OpenCode model discovery stopped.")?
+        {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            return Err("OpenCode took too long to list models. Refresh to try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if !status.success() {
+        return Err("Sign in to OpenCode to load available models, then refresh.".into());
+    }
+    let models = parse_opencode_models(&output);
+    Ok(Catalog {
+        defaults: resolve_defaults(&models, RunOptions::default()),
+        notice: models
+            .is_empty()
+            .then(|| "The CLI returned no selectable models. Refresh or enter a model ID.".into()),
+        models,
+    })
+}
+
 fn discover(provider: Provider) -> Result<Catalog, String> {
+    if provider == Provider::OpenCode {
+        return discover_opencode();
+    }
     if provider == Provider::Bonsai {
         return discover_bonsai();
     }
@@ -791,6 +881,84 @@ pub fn warmup(provider: Provider) -> Warmup {
     }
 }
 
+/// Real usage counters straight from `opencode stats --json` (tokens, cost,
+/// sessions, prompts over the last N days). Free models cost $0, so this is
+/// usage-so-far, never a percent of a plan cap.
+#[derive(Clone, Serialize)]
+pub struct OpencodeStats {
+    pub days: i64,
+    pub sessions: u64,
+    pub prompts: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub reasoning_tokens: u64,
+    pub cache_read: u64,
+    pub cost: f64,
+}
+
+pub fn opencode_stats(days: i64) -> Result<OpencodeStats, String> {
+    let days = if days <= 0 || days > 365 { 7 } else { days };
+    let mut cmd = command(Provider::OpenCode)?;
+    cmd.args(["stats", "--json", "--days", &days.to_string()])
+        .stdin(Stdio::null());
+    let mut process = Process(
+        crate::child_process::Child::spawn(&mut cmd)
+            .map_err(|_| "Could not launch `opencode stats`.")?,
+    );
+    let mut out = process
+        .0
+        .stdout
+        .take()
+        .ok_or("OpenCode stats output unavailable.")?
+        .take(1024 * 1024);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut data = String::new();
+        let _ = out.read_to_string(&mut data);
+        let _ = tx.send(data);
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let output = rx
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "OpenCode stats took too long. Refresh to try again.")?;
+    let status = loop {
+        if let Some(status) = process
+            .0
+            .try_wait()
+            .map_err(|_| "OpenCode stats stopped.")?
+        {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            return Err("OpenCode stats took too long. Refresh to try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    if !status.success() {
+        return Err("OpenCode stats exited with an error.".into());
+    }
+    let parsed: Value =
+        serde_json::from_str(&output).map_err(|_| "OpenCode stats returned invalid JSON.")?;
+    let count = |key: &str| parsed[key].as_u64().unwrap_or(0);
+    Ok(OpencodeStats {
+        days,
+        sessions: count("sessions"),
+        prompts: count("prompts"),
+        input_tokens: parsed["tokens"]["input"].as_u64().unwrap_or(0),
+        output_tokens: parsed["tokens"]["output"].as_u64().unwrap_or(0),
+        reasoning_tokens: parsed["tokens"]["reasoning"].as_u64().unwrap_or(0),
+        cache_read: parsed["tokens"]["cache"]["read"].as_u64().unwrap_or(0),
+        cost: parsed["cost"].as_f64().unwrap_or(0.0),
+    })
+}
+
+#[tauri::command]
+pub async fn provider_opencode_stats(days: Option<i64>) -> Result<OpencodeStats, String> {
+    tauri::async_runtime::spawn_blocking(move || opencode_stats(days.unwrap_or(7)))
+        .await
+        .map_err(|_| "Could not load OpenCode stats.".to_string())?
+}
+
 #[tauri::command]
 pub async fn provider_warmup(provider: Provider) -> Result<Warmup, String> {
     tauri::async_runtime::spawn_blocking(move || warmup(provider))
@@ -929,12 +1097,35 @@ mod tests {
         );
     }
     #[test]
+    fn opencode_models_parse_and_reasoning_is_rejected() {
+        let models = parse_opencode_models(
+            "opencode/big-pickle\nopencode/claude-sonnet-4-5\n\nnot-a-model\nopencode/big-pickle\n--bad\n",
+        );
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "opencode/big-pickle");
+        assert!(models.iter().all(|m| m.efforts.is_empty()));
+        assert!(
+            RunOptions { model: "opencode/big-pickle".into(), reasoning: "high".into() }
+                .validate(Provider::OpenCode)
+                .is_err()
+        );
+        assert!(
+            RunOptions { model: "opencode/big-pickle".into(), reasoning: String::new() }
+                .validate(Provider::OpenCode)
+                .is_ok()
+        );
+        let defaults = resolve_defaults(&models, RunOptions::default());
+        assert_eq!(defaults.model, "opencode/big-pickle");
+        assert!(defaults.reasoning.is_empty());
+    }
+    #[test]
     fn antigravity_groups_only_returned_effort_variants() {
-        let models=parse_agy_models("Fetching available models...\ngemini-test-high   Gemini Test (High)\ngemini-test-medium   Gemini Test (Medium)\nclaude-test   Claude Test (Thinking)\n");
+        let models=parse_agy_models("Fetching available models...\ngemini-test-high   Gemini Test (High)\ngemini-test-xhigh   Gemini Test (XHigh)\ngemini-test-medium   Gemini Test (Medium)\nclaude-test   Claude Test (Thinking)\n");
         assert_eq!(models.len(), 2);
         assert_eq!(models[0].label, "Gemini Test");
-        assert_eq!(models[0].efforts, vec!["medium", "high"]);
+        assert_eq!(models[0].efforts, vec!["medium", "high", "xhigh"]);
         assert!(models[1].efforts.is_empty());
+        assert!(RunOptions { model: "gemini-test-high".into(), reasoning: "xhigh".into() }.validate(Provider::Antigravity).is_ok());
     }
     #[test]
     fn options_are_data_and_use_each_cli_flag() {

@@ -39,8 +39,8 @@ I'm **[Velumix](https://github.com/velumix)**, and I built VelumCode because ter
 
 | Capability | What you get |
 | :-- | :-- |
-| **Five native providers** | Run **Claude Code**, **Bonsai 2 (Local GPU)**, **OpenAI Codex**, **Google Antigravity**, and **Muse** in parallel tabs with separate sessions and drafts. [Provider guide](#providers). |
-| **Multi-provider `/swarm`** | Delegate sub-tasks (`delegate_task`) or fan out 2–6 concurrent workers (`run_swarm`) across `bonsai-fast` (`:8090`), `bonsai` (`:8080`), `claude`, `codex`, `antigravity`, `muse`, and enabled Velum Bots directly from the composer **Swarm** picker. [Swarm guide](docs/swarm.md). |
+| **Six native providers** | Run **Claude Code**, **Bonsai 2 (Local GPU)**, **OpenAI Codex**, **Google Antigravity**, **Muse**, and **OpenCode** in parallel tabs with separate sessions and drafts. [Provider guide](#providers). |
+| **Multi-provider `/swarm`** | Delegate sub-tasks (`delegate_task`) or fan out 2–6 concurrent workers (`run_swarm`) across `bonsai-fast` (`:8090`), `bonsai` (`:8080`), `claude`, `codex`, `antigravity`, `muse`, `opencode`, and enabled Velum Bots directly from the composer **Swarm** picker. [Swarm guide](docs/swarm.md). |
 | **Local GPU intelligence (`Bonsai 2`)** | Dual-server GPU architecture pairing `Bonsai-2-27B` (`:8080` reasoning/vision) with `Bonsai-2-4B` (`:8090` ~150 tok/s swarm worker) and a 15-tool local MCP server (`:8081`). [Bonsai guide](docs/bonsai.md). |
 | **Interactive studio chat** | Theme-adaptive syntax highlighting, code actions (`Wrap`, `Insert`, `Run`, `Copy`), GitHub callouts, clickable file chips opening Split Diff, photo attachments with lightbox zoom, inline prompt **Edit & Resend**, **Retry**, and **Quick Follow-ups**. [Conversation guide](docs/conversation-experience.md). |
 | **Actionable activity cards** | Even while collapsed, tool groups surface live thought previews, category badges, Swarm worker counts, and `+add / -del` touched-file pills; expanded Swarm calls render live **Swarm Worker Cards**. [Tools guide](docs/agent-tools.md). |
@@ -88,6 +88,7 @@ Prefer building locally? Jump to [Build from source](#build-from-source).
 | **OpenAI Codex · ChatGPT** | `codex` | [Install Codex CLI](https://developers.openai.com/codex/cli/) and sign in with your ChatGPT or API account. |
 | **Google Antigravity** | `agy` | [Install Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli), pick Antigravity, and click **Sign in**. |
 | **Muse** | `muse` | Uses your installed Muse CLI session and account. |
+| **OpenCode** | `opencode` | [Install OpenCode](https://opencode.ai/docs) (open-source multi-model CLI); models come from `opencode models`. [Limits tracked](docs/opencode.md#usage-limits-tracked). |
 
 Switching providers opens a dedicated conversation in the same workspace while preserving existing tabs, terminals, and drafts. Selectors load each provider's model catalog and reasoning levels (**Model** + **Reasoning**) and remember your preferences per provider.
 

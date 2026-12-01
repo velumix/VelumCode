@@ -1183,7 +1183,10 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
         }
         case "rate_limit": {
           const next = parseRateLimits(e);
-          if (next) setLimits(next);
+          if (next) {
+            setLimits(next);
+            try { localStorage.setItem(`velum-limits-${provider}`, JSON.stringify(next)); } catch { /* Preferences are optional. */ }
+          }
           break;
         }
         case 'queue_state': {
@@ -1578,7 +1581,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
       if ((swarmEnabled || /^\/(swarm|delegate)\b/i.test(prompt)) && !prompt.includes("<velum-swarm-roster")) {
         const roster = swarmTargets.length
           ? swarmTargets.join(", ")
-          : "bonsai-fast, bonsai, codex, claude, antigravity";
+          : "bonsai-fast, bonsai, codex, claude, antigravity, opencode";
         const swarmHeader = `<velum-swarm-roster targets="${roster}">Multi-provider swarm delegation is active. Preferred delegation targets: ${roster}. Use list_swarm_providers, run_swarm (for 2+ parallel subtasks), delegate_task (for single specialist handoffs), swarm_board, and write_todos (or Velum MCP equivalents swarm_list_providers / swarm_run / swarm_delegate_task / swarm_board) to coordinate across models and synthesize their results.</velum-swarm-roster>`;
         prompt = `${swarmHeader}\n\n${prompt}`;
       }

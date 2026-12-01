@@ -1320,6 +1320,7 @@ fn spawn_reader(
                     Provider::Claude => "Claude Code result usage for this turn",
                     Provider::Antigravity => "Antigravity per-step provider accounting for this turn",
                     Provider::Bonsai => "Bonsai local llama-server per-step accounting for this turn",
+                    Provider::OpenCode => "OpenCode step accounting for this turn",
                 }
             }.into();
         }
@@ -1382,6 +1383,7 @@ fn spawn_reader(
                 access.restrictions = restrictions;
             }
         }
+        let run_usage = turn_usage.clone();
         let mut outcome = None;
         if current {
             emit(
@@ -1532,6 +1534,7 @@ fn spawn_reader(
                 },
                 &answer,
                 action_error.or(action_report).or(reason),
+                run_usage.as_ref(),
             ) {
                 emit(
                     &app,

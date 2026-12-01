@@ -6,8 +6,9 @@
 
 - [Getting started](getting-started.md): install, connect cloud or local providers, pick a workspace, and run your first turn.
 - [Interactive chat & studio](conversation-experience.md): syntax-highlighted code, clickable file chips, activity timelines, queue controls, inline prompt edits, and reviewed lessons.
-- [Multi-provider swarm (`/swarm`)](swarm.md): delegate subtasks and run parallel swarms across Bonsai Fast, Bonsai 27B, Claude Code, Codex, Antigravity, Muse, and Velum Bots.
+- [Multi-provider swarm (`/swarm`)](swarm.md): delegate subtasks and run parallel swarms across Bonsai Fast, Bonsai 27B, Claude Code, Codex, Antigravity, Muse, OpenCode, and Velum Bots.
 - [Bonsai 2 local GPU provider](bonsai.md): dual-server GPU setup (`:8080` + `:8090`), `<8GB` KV-cache automation profile, vision input, and 15-tool local MCP bridge (`:8081`).
+- [OpenCode provider](opencode.md): install, `provider/model` catalog, and tracked free/Go usage limits.
 - [Token optimizer](token-optimizer.md): deterministic KV-cache prefix, Bonsai pre-compression, tool-output trimming, and FULL suite — ships as `src/tokenOptimizer.ts`.
 - [Troubleshooting and support](support.md): common problems and how to gather useful diagnostics.
 - [Data controls](data-controls.md): storage, retention, deletion, and uninstalling.

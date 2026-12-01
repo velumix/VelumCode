@@ -14,6 +14,7 @@ pub enum Provider {
     Claude,
     Antigravity,
     Bonsai,
+    OpenCode,
 }
 
 impl Provider {
@@ -24,6 +25,7 @@ impl Provider {
             Self::Claude => "claude",
             Self::Antigravity => "agy",
             Self::Bonsai => "bonsai",
+            Self::OpenCode => "opencode",
         }
     }
     pub fn label(self) -> &'static str {
@@ -33,6 +35,7 @@ impl Provider {
             Self::Claude => "Claude",
             Self::Antigravity => "Antigravity",
             Self::Bonsai => "Bonsai",
+            Self::OpenCode => "OpenCode",
         }
     }
     pub fn resolve(self) -> Option<PathBuf> {
@@ -46,6 +49,7 @@ impl Provider {
                 local.join("Programs/OpenAI/Codex/bin"),
                 local.join("Programs/claude"),
                 local.join("agy/bin"),
+                local.join("Programs/opencode"),
             ]);
         }
         if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -78,6 +82,9 @@ impl Provider {
         if self == Self::Bonsai {
             return "Bonsai CLI was not found. Check C:\\Users\\c0dec\\Bonsai-2\\bin\\bonsai.exe, then refresh.".into();
         }
+        if self == Self::OpenCode {
+            return "OpenCode CLI was not found. Install `opencode` (https://opencode.ai/docs), then refresh.".into();
+        }
         format!("{} CLI was not found. Install `{}` and sign in using the Terminal view, then try again.", self.label(), self.command())
     }
     pub fn input(self, prompt: &str) -> String {
@@ -108,6 +115,7 @@ pub fn provider_status() -> Vec<Info> {
         Provider::Claude,
         Provider::Antigravity,
         Provider::Bonsai,
+        Provider::OpenCode,
     ]
     .into_iter()
     .map(|id| Info {
@@ -121,6 +129,7 @@ pub fn provider_status() -> Vec<Info> {
             Provider::Claude => "https://code.claude.com/docs/en/overview",
             Provider::Antigravity => "https://antigravity.google/docs/getting-started?tab=cli",
             Provider::Bonsai => "http://localhost:8080",
+            Provider::OpenCode => "https://opencode.ai/docs",
         },
     })
     .collect()
@@ -225,6 +234,23 @@ pub fn exec_command(
             }
             if yolo {
                 cmd.arg("--dangerously-skip-permissions");
+            }
+            cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
+        }
+        Provider::OpenCode => {
+            // `opencode run --format json` on stdin (prompt file), sessions
+            // resume by opencode's own id. No control client: tools run
+            // under OpenCode's own permissions, `--auto` is YOLO.
+            cmd.args(["run", "--format", "json"]);
+            if !options.model.is_empty() {
+                // `-m provider/model` (`opencode/...` from `opencode models`).
+                cmd.arg("--model").arg(&options.model);
+            }
+            if !session.is_empty() {
+                cmd.arg("--session").arg(session);
+            }
+            if yolo {
+                cmd.arg("--auto");
             }
             cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
         }
@@ -388,6 +414,61 @@ mod tests {
         assert!(!yolo_args.contains(&"--permission-prompt-tool".into()));
         assert!(yolo_args.contains(&"--resume".into()));
         assert!(yolo_args.contains(&"62c2d305-9dd5-4c94-b4c0-667eb612f401".into()));
+        std::fs::remove_file(prompt).unwrap();
+    }
+    #[test]
+    fn opencode_builds_run_json_with_model_and_session() {
+        let prompt = std::env::temp_dir().join(format!("velum-oc-argv-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&prompt, "probe").unwrap();
+        let workspace = std::env::temp_dir();
+        let opts = crate::provider_models::RunOptions {
+            model: "opencode/big-pickle".into(),
+            reasoning: String::new(),
+        };
+        let std_cmd = exec_command(
+            Provider::OpenCode,
+            Path::new("opencode.exe"),
+            "",
+            &workspace,
+            &prompt,
+            false,
+            &opts,
+        )
+        .unwrap();
+        let std_args: Vec<_> = std_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(std_args.first().map(String::as_str), Some("run"));
+        assert!(std_args.contains(&"--format".into()));
+        assert!(std_args.contains(&"json".into()));
+        let model_at = std_args
+            .iter()
+            .position(|a| a == "--model")
+            .expect("--model expected");
+        assert_eq!(std_args[model_at + 1], "opencode/big-pickle");
+        assert!(!std_args.contains(&"--session".into()));
+        assert!(!std_args.contains(&"--auto".into()));
+        let yolo_cmd = exec_command(
+            Provider::OpenCode,
+            Path::new("opencode.exe"),
+            "ses_fixture",
+            &workspace,
+            &prompt,
+            true,
+            &opts,
+        )
+        .unwrap();
+        let yolo_args: Vec<_> = yolo_cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(yolo_args.contains(&"--auto".into()));
+        let ses_at = yolo_args
+            .iter()
+            .position(|a| a == "--session")
+            .expect("--session expected");
+        assert_eq!(yolo_args[ses_at + 1], "ses_fixture");
         std::fs::remove_file(prompt).unwrap();
     }
 }

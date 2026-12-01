@@ -144,6 +144,7 @@ pub fn run() {
             providers::provider_status,
             provider_models::provider_models,
             provider_models::provider_warmup,
+            provider_models::provider_opencode_stats,
             runner::agent_configure,
             runner::agent_configure_skills,
             runner::agent_set_permissions,

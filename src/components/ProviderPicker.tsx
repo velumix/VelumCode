@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { providerNames, type Provider, type RunOptions, type ModelCatalog } from "../providers";
 import ModelControls from "./ModelControls";
+import ProviderLimits from "./ProviderLimits";
 import AntigravityLogin from "./AntigravityLogin";
 import ClaudeLogin, { type ClaudeAuthStatus } from "./ClaudeLogin";
 import Icon from './Icon';
@@ -36,6 +37,7 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
   const [providers, setProviders] = useState<Info[]>([]);
   const [error, setError] = useState("");
   const [signIn, setSignIn] = useState(false);
+  const [showLimits, setShowLimits] = useState(false);
   const [modelsKey, setModelsKey] = useState(0);
   const [claudeAuth, setClaudeAuth] = useState<ClaudeAuthStatus | null>(null);
   const initialMount = useRef(true);
@@ -88,7 +90,7 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     <div className="provider-field">
       <label htmlFor="provider-choice">AI provider</label>
       <select id="provider-choice" value={value} onChange={(event) => onChange(event.target.value as Provider)} title="Choosing a different provider opens a new conversation">
-        {Object.entries(providerNames).map(([id, name]) => <option key={id} value={id}>{name}{id === "codex" ? " · ChatGPT" : id === "bonsai" ? " · Local GPU" : ""}</option>)}
+        {Object.entries(providerNames).map(([id, name]) => <option key={id} value={id}>{name}{id === "codex" ? " · ChatGPT" : id === "bonsai" ? " · Local GPU" : id === "opencode" ? " · Open weights" : ""}</option>)}
       </select>
     </div>
     <ModelControls provider={value} options={options} onChange={onOptionsChange} disabled={disabled} refreshKey={modelsKey} load={(provider, refresh) => invoke<ModelCatalog>("provider_models", { provider, refresh })} onSummary={(model,reasoning)=>setDisplay(previous=>previous.model===model&&previous.reasoning===reasoning?previous:{model,reasoning})} onRefresh={() => { warmupCache.delete(value); setWarmupKey(key => key + 1); void refresh(); }} refreshLabel="Refresh providers and models">
@@ -102,8 +104,10 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     <div className="provider-actions">
       {current && !current.installed && <button className="status-btn" onClick={() => void openUrl(current.setup_url).catch((error) => setError(String(error)))}>Setup</button>}
       {(value === "antigravity" || value === "claude") && current?.installed && <button className="status-btn" onClick={() => setSignIn(true)}>{value === "claude" && claudeAuth?.loggedIn ? "Claude auth" : "Sign in"}</button>}
+      <button className="status-btn" onClick={() => setShowLimits(true)}>Limits</button>
       {actions}
     </div>
+    {showLimits && <ProviderLimits onClose={() => setShowLimits(false)} />}
     {terminal && <p className="provider-terminal-note">Terminal changes apply when you restart the session.</p>}
     </div>
     {signIn && (value === "claude"
