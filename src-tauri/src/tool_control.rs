@@ -97,6 +97,7 @@ fn chromium_candidates() -> Vec<PathBuf> {
         .map(PathBuf::from)
         .collect();
     [
+        "BraveSoftware/Brave-Browser/Application/brave.exe",
         "Microsoft/Edge/Application/msedge.exe",
         "Google/Chrome/Application/chrome.exe",
     ]
@@ -156,13 +157,39 @@ pub struct Browser {
     node: PathBuf,
 }
 impl Browser {
+    /// Dedicated persistent Velum profile: logins/cookies survive across
+    /// turns and restarts, never the user's daily browser profile.
+    /// `VELUM_BROWSER_PROFILE` overrides it for hermetic tests.
+    fn browser_profile() -> Result<PathBuf, String> {
+        if let Ok(override_dir) = std::env::var("VELUM_BROWSER_PROFILE") {
+            let profile = PathBuf::from(override_dir);
+            std::fs::create_dir_all(&profile)
+                .map_err(|_| "Cannot create the test browser profile.")?;
+            return Ok(profile);
+        }
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir());
+        let profile = base.join("Velum Code").join("browser-profile");
+        std::fs::create_dir_all(&profile)
+            .map_err(|_| "Cannot create the Velum browser profile.")?;
+        Ok(profile)
+    }
+    /// Keep the headed browser alive between turns; restart it when the
+    /// user (or a crash) closed it.
+    pub fn is_alive(&mut self) -> bool {
+        match self.child.as_mut() {
+            Some(child) => child.try_wait().ok().flatten().is_none(),
+            None => false,
+        }
+    }
     pub fn start() -> Result<Self, String> {
         let candidates = chromium_candidates();
         if candidates.is_empty() {
-            return Err("Install Microsoft Edge or Google Chrome for browser previews.".into());
+            return Err("Install Brave, Microsoft Edge or Google Chrome for the headed browser.".into());
         }
         let node =
-            node().ok_or("Node.js 22 or newer is required for isolated browser previews.")?;
+            node().ok_or("Node.js 22 or newer is required for the headed browser.")?;
         let mut version = Command::new(&node);
         version.arg("--version");
         hidden(&mut version);
@@ -184,13 +211,13 @@ impl Browser {
         Self::start_candidates(&candidates, node)
     }
     fn start_candidates(candidates: &[PathBuf], node: PathBuf) -> Result<Self, String> {
-        // Two fresh-profile attempts plus a bounded browser operation fit
+        // Two executable attempts plus a bounded browser operation fit
         // within the existing 40-second MCP transport timeout.
         let client = reqwest::blocking::Client::builder()
             .no_proxy()
             .timeout(Duration::from_millis(350))
             .build()
-            .map_err(|_| "Cannot check preview browser readiness.")?;
+            .map_err(|_| "Cannot check headed browser readiness.")?;
         let mut failures = vec![];
         for executable in candidates.iter().take(2) {
             match Self::start_one(executable, &node, &client) {
@@ -201,19 +228,17 @@ impl Browser {
                 }
             }
         }
-        Err(format!("Isolated browser startup failed ({}). Check browser updates and Windows application policy.", failures.join("; ")))
+        Err(format!("Headed browser startup failed ({}). Check browser updates and Windows application policy.", failures.join("; ")))
     }
     fn start_one(
         executable: &std::path::Path,
         node: &std::path::Path,
         client: &reqwest::blocking::Client,
     ) -> Result<Self, String> {
-        let profile = std::env::temp_dir().join(format!("velum-browser-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&profile).map_err(|_| "Cannot create the isolated browser profile.")?;
+        let profile = Self::browser_profile()?;
         let mut command = Command::new(executable);
         command
             .args([
-                "--headless=new",
                 "--remote-debugging-port=0",
                 "--remote-debugging-address=127.0.0.1",
                 "--no-first-run",
@@ -348,6 +373,24 @@ pub fn native(name: &str, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Real-browser tests share one headed browser; run them serially with
+    /// isolated profiles so they never contend on a profile lock.
+    static BROWSER_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    fn test_profile_env() -> ProfileGuard {
+        let dir = std::env::temp_dir().join(format!("velum-test-browser-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("VELUM_BROWSER_PROFILE", &dir);
+        ProfileGuard { dir }
+    }
+    struct ProfileGuard {
+        dir: PathBuf,
+    }
+    impl Drop for ProfileGuard {
+        fn drop(&mut self) {
+            std::env::remove_var("VELUM_BROWSER_PROFILE");
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
     #[cfg(windows)]
     #[test]
     fn profile_cleanup_retries_a_brief_windows_reader_lock() {
@@ -397,6 +440,8 @@ mod tests {
     }
     #[test]
     fn browser_falls_back_after_a_missing_or_exited_first_process() {
+        let _lock = BROWSER_TEST_LOCK.lock().unwrap();
+        let _profile = test_profile_env();
         if !browser_available() {
             return;
         }
@@ -410,12 +455,14 @@ mod tests {
         let exited =
             PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32/where.exe");
         for first in [missing.clone(), exited.clone()] {
-            let browser =
+            let mut browser =
                 Browser::start_candidates(&[first, valid.clone()], node().unwrap()).unwrap();
             let profile = browser.profile.clone();
             assert!(browser.endpoint.starts_with("http://127.0.0.1:"));
+            assert!(browser.is_alive());
             drop(browser);
-            assert!(!profile.exists());
+            // Persistent Velum profile outlives the browser process.
+            assert!(profile.is_dir());
         }
         let error = Browser::start_candidates(&[exited, missing], node().unwrap())
             .err()
@@ -467,7 +514,9 @@ mod tests {
         server.join().unwrap();
     }
     #[test]
-    fn isolated_browser_controls_and_screenshots_are_real() {
+    fn headed_browser_controls_and_screenshots_are_real() {
+        let _lock = BROWSER_TEST_LOCK.lock().unwrap();
+        let _profile = test_profile_env();
         if !browser_available() {
             return;
         }
@@ -525,7 +574,8 @@ mod tests {
             .unwrap()
             .starts_with("iVBOR"));
         drop(browser);
-        assert!(!profile.exists());
+        // Persistent Velum profile outlives the browser process.
+        assert!(profile.is_dir());
         server.join().unwrap();
     }
 }
