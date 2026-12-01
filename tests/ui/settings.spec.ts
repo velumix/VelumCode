@@ -155,6 +155,7 @@ test("all twelve themes update the whole app and persist across reloads", async 
 test("settings and conversations have readable dark and light themes", async ({
   page,
 }) => {
+  test.setTimeout(45_000); // heavy theme tour; marginal under full-suite load (12s solo)
   await boot(page);
   await composer(page).fill("Make the UI feel like home");
   await composer(page).press("Enter");

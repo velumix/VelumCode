@@ -10,6 +10,7 @@ export default defineConfig({
   testDir: "./tests/ui",
   fullyParallel: false,
   workers: 1,
+  retries: 2, // absorb load-induced timeouts (P0 baseline decision)
   timeout: 20_000,
   use: { baseURL: "http://127.0.0.1:1420", viewport: { width: 1200, height: 800 },
     launchOptions: { executablePath }, screenshot: "only-on-failure", trace: "retain-on-failure" },

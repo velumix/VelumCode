@@ -208,7 +208,7 @@ test("mission dashboard tools log tab provides category filters, command search,
   expect(axe.violations).toEqual([]);
 });
 
-test("turn scorecard is scoped to the latest turn and past turns display compact history", async ({ page }) => {
+test("minimal chat shows no turn scorecard across turns", async ({ page }) => {
   await boot(page);
 
   // Send turn 1
@@ -223,11 +223,8 @@ test("turn scorecard is scoped to the latest turn and past turns display compact
     q.agent({ kind: "turn_end", status: "completed", text: "First reply." });
   });
 
-  // Latest response has scorecard with Turn complete and handoff
-  const scorecard = page.locator(".turn-scorecard");
-  await expect(scorecard).toBeVisible();
-  await expect(scorecard.locator(".turn-scorecard-status")).toContainText("Turn complete");
-  await expect(scorecard.locator(".turn-handoff-row")).toBeVisible();
+  // Minimal chat (9579ef9): turn metadata renders as activity cards, never a scorecard
+  await expect(page.locator(".turn-scorecard")).toHaveCount(0);
 
   // Send turn 2
   await page.locator(".composer textarea").fill("Second message");
@@ -238,8 +235,8 @@ test("turn scorecard is scoped to the latest turn and past turns display compact
     q.agent({ kind: "turn_end", status: "completed", text: "Second reply." });
   });
 
-  // Verify only ONE .turn-scorecard exists across the entire conversation (on the latest response)
-  await expect(page.locator(".turn-scorecard")).toHaveCount(1);
+  // No scorecard on any turn of the conversation
+  await expect(page.locator(".turn-scorecard")).toHaveCount(0);
 
   // Verify older assistant message does not have repetitive handoff buttons
   const assistantMsgs = page.locator(".msg.assistant");

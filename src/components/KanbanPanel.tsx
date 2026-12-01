@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   columns,
   type Board,
@@ -217,6 +218,15 @@ export default function KanbanPanel({
             <h2 id="kanban-heading">{editor ? "Task details" : "Kanban"}</h2>
           </div>
           <div className="kanban-header-actions">
+            <button
+              onClick={() =>
+                void openUrl("https://velumix.github.io/suncity-kanban/")
+              }
+              title="Open the Sun City RP development board in your browser"
+            >
+              <Icon name="board" size={16} />
+              Sun City RP
+            </button>
             <button
               disabled={busy}
               onClick={() => void perform({ action: "load" })}
