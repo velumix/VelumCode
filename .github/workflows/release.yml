@@ -40,6 +40,11 @@ jobs:
         run: npm ci
       - name: Prepare pinned Rust toolchain
         run: rustup toolchain install
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "src-tauri -> target"
+          shared-key: "release-win"
       - name: Fetch dependencies and check bundled notices
         run: |
           cargo fetch --locked --manifest-path src-tauri/Cargo.toml

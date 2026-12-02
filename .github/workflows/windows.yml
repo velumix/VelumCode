@@ -14,10 +14,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check-and-build:
-    name: Test and build Windows installer
+  frontend:
+    name: Frontend build and Playwright tests
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Ensure test browser is available
+        run: |
+          if (-not (Test-Path "C:\Program Files\Google\Chrome\Application\chrome.exe") -and -not (Test-Path "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")) {
+            npx playwright install chromium
+          }
+      - name: Build frontend and run Node and Playwright tests
+        run: |
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:gitstatus
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:token-optimizer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+      - name: Upload browser failure evidence
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: browser-test-results
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rust:
+    name: Rust fmt, tests, clippy and legal checks
+    runs-on: windows-latest
+    timeout-minutes: 25
     env:
       CI: true
       CARGO_TERM_COLOR: always
@@ -31,23 +72,52 @@ jobs:
           cache: npm
       - name: Install frontend dependencies
         run: npm ci
-      - name: Install test browser
-        run: npx playwright install chromium
       - name: Prepare pinned Rust toolchain
         run: rustup toolchain install
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "src-tauri -> target"
+          shared-key: "ci-win"
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - name: Build frontend and run browser and Rust tests
-        run: npm run check
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib --locked
       - name: Check Rust warnings
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings
       - name: Check documentation and dependency notices
         run: |
-          cargo fetch --locked --manifest-path src-tauri/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run legal:notices:check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run legal:check
+
+  installer:
+    name: Build preview Windows installer
+    # Pushes to main already build and publish the signed installer via release.yml.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [frontend, rust]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CI: true
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Prepare pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "src-tauri -> target"
+          shared-key: "release-win"
       - name: Build Windows installer
         run: npx tauri build --bundles nsis --config src-tauri/tauri.preview.conf.json
       - name: Check installer toolchain notices and prepare download
@@ -69,11 +139,3 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Upload browser failure evidence
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: browser-test-results
-          path: test-results/
-          if-no-files-found: ignore
-          retention-days: 7
