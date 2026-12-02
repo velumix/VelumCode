@@ -403,3 +403,51 @@ test("interactive chat renders syntax highlighting, file chips, collapsed activi
     .analyze();
   expect(axe.violations).toEqual([]);
 });
+
+test("multi-step turns deduplicate assistant headers, response actions, and tool card chrome", async ({ page }) => {
+  await boot(page);
+
+  await page.locator(".composer textarea").fill("Run the tests and apply the fix");
+  await page.locator(".composer textarea").press("Enter");
+
+  await page.evaluate(() => {
+    const q = (window as any).qa;
+    q.agent({ kind: "assistant_delta", text: "Running the build and test suites now." });
+    q.agent({ kind: "tool_start", task_id: "t-sh1", name: "run_command", detail: "npm run build" });
+    q.agent({ kind: "tool_end", task_id: "t-sh1", status: "completed" });
+    q.agent({ kind: "tool_start", task_id: "t-sh2", name: "run_command", detail: "cargo test" });
+    q.agent({ kind: "tool_end", task_id: "t-sh2", status: "completed" });
+    q.agent({ kind: "assistant_delta", text: "All unit tests passed. Checking final lint." });
+    q.agent({
+      kind: "tool_start",
+      task_id: "t-edit1",
+      name: "edit_file",
+      detail: "src/App.tsx",
+      input: { path: "src/App.tsx", old_text: "const a = 1;", new_text: "const a = 2;" },
+    });
+    q.agent({ kind: "tool_end", task_id: "t-edit1", status: "completed" });
+    q.agent({ kind: "assistant_delta", text: "Done — all checks passed." });
+    q.agent({ kind: "turn_end", status: "completed" });
+  });
+
+  // Three assistant segments inside one turn share a single header and one trailing action bar.
+  await expect(page.locator(".msg.assistant")).toHaveCount(3);
+  await expect(page.locator(".msg.assistant .message-header")).toHaveCount(1);
+  await expect(page.locator(".msg.assistant.continuation")).toHaveCount(2);
+  await expect(page.locator(".msg.assistant .response-actions")).toHaveCount(1);
+  await expect(page.locator(".msg.assistant").last().locator(".response-actions")).toBeVisible();
+
+  // Shell-only activity stays a single compact row; no redundant per-card Dashboard buttons.
+  const activities = page.getByRole("region", { name: "Agent activity" });
+  await expect(activities).toHaveCount(2);
+  await expect(activities.first().locator(".activity-preview-strip")).toHaveCount(0);
+  await expect(activities.first()).toContainText("Shell 2");
+  await expect(activities.nth(1).locator(".activity-file-pill")).toContainText("App.tsx");
+  await expect(page.locator(".activity-dashboard-btn")).toHaveCount(0);
+
+  const axe = await new AxeBuilder({ page })
+    .include(".chat-scroll")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
+    .analyze();
+  expect(axe.violations).toEqual([]);
+});

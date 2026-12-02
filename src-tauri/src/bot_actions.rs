@@ -3,65 +3,129 @@ use crate::{automation, bots, kanban};
 use serde::Deserialize;
 use tauri::Manager;
 
-const ACTION: &str = "```velum-action\n";
-const MEMORY: &str = "```velum-memory\n";
 #[derive(Default)]
 pub struct Output {
     pending: String,
     collecting: Option<bool>,
     pub action: Option<String>,
     pub memory: Option<String>,
-    pub invalid: bool,
+    pub action_invalid: bool,
+    pub memory_invalid: bool,
 }
+
+fn could_be_velum_fence(s: &str) -> bool {
+    let Some(rest) = s.strip_prefix("```") else {
+        return false;
+    };
+    let trimmed = rest.trim_start_matches([' ', '\t']);
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let lower = lower.trim_end_matches([' ', '\t', '\r']);
+    "velum-action".starts_with(lower)
+        || "velum-memory".starts_with(lower)
+        || lower == "velum-action"
+        || lower == "velum-memory"
+}
+
+fn find_closing_fence(s: &str) -> Option<(usize, usize)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let line_start = i;
+        let mut j = i;
+        while j < bytes.len() && (bytes[j] == b' ' || bytes[j] == b'\t') {
+            j += 1;
+        }
+        if s[j..].starts_with("```") {
+            let after = j + 3;
+            let content_end = if line_start > 0 && bytes[line_start - 1] == b'\n' {
+                line_start - 1
+            } else {
+                line_start
+            };
+            return Some((content_end, after));
+        }
+        match s[i..].find('\n') {
+            Some(nl) => i += nl + 1,
+            None => break,
+        }
+    }
+    None
+}
+
 impl Output {
+    #[cfg(test)]
+    pub fn invalid(&self) -> bool {
+        self.action_invalid || self.memory_invalid
+    }
     pub fn push(&mut self, text: &str) -> String {
         self.pending.push_str(text);
         let mut visible = String::new();
         loop {
             if let Some(action) = self.collecting {
-                if let Some(end) = self.pending.find("\n```") {
+                if let Some((end, after)) = find_closing_fence(&self.pending) {
                     let value = self.pending[..end].trim().to_owned();
-                    let destination = if action {
-                        &mut self.action
+                    let (destination, invalid_flag) = if action {
+                        (&mut self.action, &mut self.action_invalid)
                     } else {
-                        &mut self.memory
+                        (&mut self.memory, &mut self.memory_invalid)
                     };
                     if value.len() > 20_000 || destination.is_some() {
-                        self.invalid = true;
+                        *invalid_flag = true;
                     } else {
                         *destination = Some(value);
                     }
-                    self.pending = self.pending[end + 4..].into();
+                    self.pending = self.pending[after..].into();
                     self.collecting = None;
                     continue;
                 }
                 if self.pending.len() > 20_000 {
-                    self.invalid = true;
+                    if action {
+                        self.action_invalid = true;
+                    } else {
+                        self.memory_invalid = true;
+                    }
                     self.pending.clear();
                 }
                 break;
             }
-            let markers = [
-                (ACTION, true),
-                ("```velum-action\r\n", true),
-                (MEMORY, false),
-                ("```velum-memory\r\n", false),
-            ];
-            if let Some((at, marker, action)) = markers
-                .iter()
-                .filter_map(|(m, a)| self.pending.find(m).map(|n| (n, *m, *a)))
-                .min_by_key(|v| v.0)
-            {
-                visible.push_str(&self.pending[..at]);
-                self.pending = self.pending[at + marker.len()..].into();
-                self.collecting = Some(action);
-                continue;
+            if let Some(at) = self.pending.find("```") {
+                if at > 0 {
+                    visible.push_str(&self.pending[..at]);
+                    self.pending = self.pending[at..].into();
+                }
+                if let Some(nl) = self.pending.find('\n') {
+                    let header = self.pending[3..nl].trim().to_ascii_lowercase();
+                    if header == "velum-action" {
+                        self.pending = self.pending[nl + 1..].into();
+                        self.collecting = Some(true);
+                        continue;
+                    } else if header == "velum-memory" {
+                        self.pending = self.pending[nl + 1..].into();
+                        self.collecting = Some(false);
+                        continue;
+                    } else {
+                        visible.push_str(&self.pending[..=nl]);
+                        self.pending = self.pending[nl + 1..].into();
+                        continue;
+                    }
+                }
+                if self.pending.len() > 64 || !could_be_velum_fence(&self.pending) {
+                    visible.push_str(&self.pending[..3]);
+                    self.pending = self.pending[3..].into();
+                    continue;
+                }
+                break;
             }
-            let keep = markers
-                .iter()
-                .flat_map(|(m, _)| (1..m.len()).filter(|n| self.pending.ends_with(&m[..*n])))
-                .max()
-                .unwrap_or(0);
+            let keep = if self.pending.ends_with("``") {
+                2
+            } else if self.pending.ends_with('`') {
+                1
+            } else {
+                0
+            };
             let split = self.pending.len() - keep;
             visible.push_str(&self.pending[..split]);
             self.pending = self.pending[split..].into();
@@ -70,13 +134,18 @@ impl Output {
         visible
     }
     pub fn finish(&mut self) -> String {
-        if self.collecting.is_some() {
-            self.invalid = true;
+        if let Some(action) = self.collecting.take() {
+            if action {
+                self.action_invalid = true;
+            } else {
+                self.memory_invalid = true;
+            }
             self.pending.clear();
         }
         std::mem::take(&mut self.pending)
     }
 }
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
@@ -84,6 +153,7 @@ struct Envelope {
     revision: u64,
     actions: Vec<Action>,
 }
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
@@ -104,6 +174,7 @@ enum Action {
         summary: String,
     },
 }
+
 #[derive(Clone)]
 pub struct Context {
     pub ticket: String,
@@ -111,6 +182,7 @@ pub struct Context {
     pub bot_id: String,
     pub task_id: Option<String>,
 }
+
 fn card_snapshot(card: &kanban::Card, task: Option<&str>) -> serde_json::Value {
     let mut end = if Some(card.id.as_str()) == task {
         card.description.len()
@@ -122,6 +194,68 @@ fn card_snapshot(card: &kanban::Card, task: Option<&str>) -> serde_json::Value {
     }
     serde_json::json!({"id":card.id,"title":card.title,"details":&card.description[..end],"details_truncated":end<card.description.len(),"status":card.column,"priority":card.priority,"due_date":card.due_date,"prerequisites":card.dependencies,"assigned_to":card.assignment.as_ref().map(|a|&a.bot_id),"last_summary":card.last_summary})
 }
+
+fn normalize_column(column: &str) -> Result<String, String> {
+    let normalized = match column.trim().to_ascii_lowercase().as_str() {
+        "backlog" => "backlog",
+        "progress" | "in_progress" | "in progress" => "progress",
+        "review" => "review",
+        "done" => "done",
+        other => {
+            return Err(format!(
+                "Invalid column '{other}'. Use backlog, progress, review, or done."
+            ))
+        }
+    };
+    Ok(normalized.into())
+}
+
+fn handoff_automatic(existing: Option<&automation::Assignment>, target: &bots::Profile) -> bool {
+    // Preserve an assigned card's existing automatic-run permission (never
+    // escalate approval-only cards, and never silently disable an automatic
+    // handoff chain because the receiving bot's new-task default is off).
+    // For an unassigned card handed off interactively, use the target's default.
+    existing.map(|a| a.automatic).unwrap_or(target.automatic)
+}
+
+fn resolve_teammate(
+    store: &bots::Store,
+    target: &str,
+    self_id: &str,
+) -> Result<bots::Profile, String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("Choose a different enabled teammate.".into());
+    }
+    let next = if bots::valid_id(target) {
+        store.get(target)?
+    } else {
+        let view = store.request(bots::Request::List {})?;
+        let mut matches: Vec<_> = view
+            .profiles
+            .into_iter()
+            .filter(|b| b.enabled && b.id != self_id && b.name.eq_ignore_ascii_case(target))
+            .collect();
+        match matches.len() {
+            1 => matches.remove(0),
+            0 => {
+                return Err(format!(
+                    "Unknown teammate '{target}'. Choose an enabled teammate's UUID or exact name from Available teammates."
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "Multiple enabled bots are named '{target}'. Use the teammate's bot UUID instead."
+                ));
+            }
+        }
+    };
+    if !next.enabled || next.id == self_id {
+        return Err("Choose a different enabled teammate.".into());
+    }
+    Ok(next)
+}
+
 pub fn prepare(
     app: &tauri::AppHandle,
     profile: &bots::Profile,
@@ -164,6 +298,7 @@ pub fn prepare(
         instructions,
     ))
 }
+
 fn summary(value: &str) -> Result<(), String> {
     if value.trim().is_empty() || value.len() > 4000 {
         Err("Include a task summary of 1–4,000 bytes.".into())
@@ -171,6 +306,7 @@ fn summary(value: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
 pub fn apply(
     app: &tauri::AppHandle,
     workspace: &str,
@@ -189,7 +325,8 @@ pub fn apply(
     if request.actions.is_empty() || request.actions.len() > 5 {
         return Err("Use between one and five board actions.".into());
     }
-    let profile = app.state::<bots::Store>().get(&context.bot_id)?;
+    let bots_store = app.state::<bots::Store>();
+    let profile = bots_store.get(&context.bot_id)?;
     if !profile.enabled {
         return Err("This bot was disabled before the actions completed.".into());
     }
@@ -238,6 +375,7 @@ pub fn apply(
                 summary: text,
             } => {
                 summary(&text)?;
+                let column = normalize_column(&column)?;
                 let target = board.cards.iter().find(|c| c.id == card_id).unwrap();
                 if column != "backlog" && !kanban::blockers(&board, target).is_empty() {
                     return Err("Complete the task's prerequisites before progressing it. Report blockers in a backlog update.".into());
@@ -256,19 +394,11 @@ pub fn apply(
                 if !profile.allow_handoffs || chain >= 4 || handoff.is_some() {
                     return Err("Handoff is disabled or its four-step limit was reached.".into());
                 }
-                let next = app.state::<bots::Store>().get(&to)?;
-                if !next.enabled || next.id == profile.id {
-                    return Err("Choose a different enabled teammate.".into());
-                }
+                let next = resolve_teammate(&bots_store, &to, &profile.id)?;
                 let card = board.cards.iter_mut().find(|c| c.id == card_id).unwrap();
-                let automatic = card
-                    .assignment
-                    .as_ref()
-                    .map(|a| a.automatic)
-                    .unwrap_or(profile.automatic)
-                    && next.automatic;
+                let automatic = handoff_automatic(card.assignment.as_ref(), &next);
                 card.assignment = Some(automation::Assignment {
-                    bot_id: to,
+                    bot_id: next.id.clone(),
                     cron: next.default_cron.clone(),
                     timezone: next.timezone.clone(),
                     automatic,
@@ -288,10 +418,7 @@ pub fn apply(
                 if !profile.allow_handoffs || chain >= 4 || handoff.is_some() {
                     return Err("Delegation is disabled or its limit was reached.".into());
                 }
-                let next = app.state::<bots::Store>().get(&to)?;
-                if !next.enabled || next.id == profile.id {
-                    return Err("Choose a different enabled teammate.".into());
-                }
+                let next = resolve_teammate(&bots_store, &to, &profile.id)?;
                 let id = uuid::Uuid::new_v4().to_string();
                 board.cards.push(kanban::Card {
                     id: id.clone(),
@@ -300,10 +427,12 @@ pub fn apply(
                     column: "backlog".into(),
                     priority: "normal".into(),
                     assignment: Some(automation::Assignment {
-                        bot_id: to,
+                        bot_id: next.id.clone(),
                         cron: next.default_cron,
                         timezone: next.timezone,
-                        automatic: profile.automatic && next.automatic,
+                        // Delegate is only permitted in interactive chats; honor the
+                        // receiving bot's configured automatic setting.
+                        automatic: next.automatic,
                     }),
                     last_summary: format!("{} → {}: {text}", profile.name, next.name),
                     last_run: Some(session_id.into()),
@@ -339,6 +468,35 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{provider_models::RunOptions, providers::Provider};
+
+    fn make_profile(name: &str, enabled: bool, automatic: bool) -> bots::Profile {
+        bots::Profile {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.into(),
+            role: "Teammate".into(),
+            avatar: String::new(),
+            color: "#79a9ff".into(),
+            enabled,
+            provider: Provider::Muse,
+            options: RunOptions {
+                model: "test".into(),
+                reasoning: "high".into(),
+            },
+            soul: "You are {{name}}.".into(),
+            agent: "Verify your work.".into(),
+            shared_memory: true,
+            memory_budget: 3000,
+            default_cron: "*/15 * * * *".into(),
+            timezone: "UTC".into(),
+            automatic,
+            allow_handoffs: true,
+            max_minutes: 20,
+            skill_ids: vec![],
+            revision: String::new(),
+        }
+    }
+
     #[test]
     fn interactive_board_snapshots_include_task_details_and_disclose_truncation() {
         let mut card = kanban::Card {
@@ -363,15 +521,27 @@ mod tests {
         assert_eq!(focused["details"], card.description);
         assert_eq!(focused["details_truncated"], false);
     }
+
     #[test]
     fn streaming_envelopes_are_hidden_across_every_boundary_and_never_truncate_visible_text() {
-        for text in ["Hello 🌿\n```velum-action\n{\"actions\":[]}\n```\nAfter\n```velum-memory\n[]\n```\nDone", "Hello 🌿\n```velum-action\r\n{\"actions\":[]}\r\n```\nAfter\n```velum-memory\r\n[]\r\n```\nDone"] {
-            for split in (0..=text.len()).filter(|n|text.is_char_boundary(*n)){
-                let mut output=Output::default();let mut clean=output.push(&text[..split]);clean.push_str(&output.push(&text[split..]));clean.push_str(&output.finish());
-                assert_eq!(clean,"Hello 🌿\n\nAfter\n\nDone");assert_eq!(output.action.as_deref(),Some("{\"actions\":[]}"));assert_eq!(output.memory.as_deref(),Some("[]"));assert!(!output.invalid);
+        for text in [
+            "Hello 🌿\n```velum-action\n{\"actions\":[]}\n```\nAfter\n```velum-memory\n[]\n```\nDone",
+            "Hello 🌿\n```velum-action\r\n{\"actions\":[]}\r\n```\nAfter\n```velum-memory\r\n[]\r\n```\nDone",
+            "Hello 🌿\n``` VELUM-ACTION  \n{\"actions\":[]}\n  ```\nAfter\n```velum-memory \n[]\n```\nDone",
+        ] {
+            for split in (0..=text.len()).filter(|n| text.is_char_boundary(*n)) {
+                let mut output = Output::default();
+                let mut clean = output.push(&text[..split]);
+                clean.push_str(&output.push(&text[split..]));
+                clean.push_str(&output.finish());
+                assert_eq!(clean, "Hello 🌿\n\nAfter\n\nDone");
+                assert_eq!(output.action.as_deref(), Some("{\"actions\":[]}"));
+                assert_eq!(output.memory.as_deref(), Some("[]"));
+                assert!(!output.invalid());
             }
         }
     }
+
     #[test]
     fn malformed_duplicate_and_oversized_envelopes_fail_closed() {
         for text in [
@@ -382,8 +552,18 @@ mod tests {
             let mut output = Output::default();
             output.push(&text);
             output.finish();
-            assert!(output.invalid);
+            assert!(output.action_invalid);
+            assert!(!output.memory_invalid);
+            assert!(output.invalid());
         }
+        // An unclosed or duplicate memory block must not invalidate a valid action handoff.
+        let mut output = Output::default();
+        output.push("Done\n```velum-action\n{\"ok\":true}\n```\n```velum-memory\n[");
+        output.finish();
+        assert_eq!(output.action.as_deref(), Some("{\"ok\":true}"));
+        assert!(!output.action_invalid);
+        assert!(output.memory_invalid);
+
         assert!(serde_json::from_str::<Envelope>(
             r#"{"ticket":"x","revision":0,"actions":[{"action":"shell","command":"anything"}]}"#
         )
@@ -392,5 +572,68 @@ mod tests {
             r#"{"ticket":"x","revision":0,"actions":[],"automatic":true}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn handoff_preserves_card_automatic_permission_and_resolves_teammates_by_uuid_or_name() {
+        let root =
+            std::env::temp_dir().join(format!("velum-actions-test-{}", uuid::Uuid::new_v4()));
+        let store = bots::Store::new(root.join("bots"), root.join("vault"));
+        let sender = make_profile("Researcher", true, false);
+        let builder = make_profile("Bonsai Builder", true, true);
+        let reviewer = make_profile("Reviewer", true, false);
+        let disabled = make_profile("DisabledBot", false, true);
+        for p in [&sender, &builder, &reviewer, &disabled] {
+            store
+                .request(bots::Request::Save {
+                    profile: Box::new(p.clone()),
+                })
+                .unwrap();
+        }
+        // Resolve by UUID and by case-insensitive name.
+        assert_eq!(
+            resolve_teammate(&store, &reviewer.id, &sender.id)
+                .unwrap()
+                .id,
+            reviewer.id
+        );
+        assert_eq!(
+            resolve_teammate(&store, "bonsai builder", &sender.id)
+                .unwrap()
+                .id,
+            builder.id
+        );
+        // Reject self, disabled, and unknown targets.
+        assert!(resolve_teammate(&store, &sender.id, &sender.id).is_err());
+        assert!(resolve_teammate(&store, &sender.name, &sender.id).is_err());
+        assert!(resolve_teammate(&store, &disabled.id, &sender.id).is_err());
+        assert!(resolve_teammate(&store, "DisabledBot", &sender.id).is_err());
+        assert!(resolve_teammate(&store, "Ghost", &sender.id).is_err());
+
+        // Automatic card stays automatic when handed to a preset bot with automatic=false.
+        let auto_card = automation::Assignment {
+            bot_id: builder.id.clone(),
+            cron: "*/15 * * * *".into(),
+            timezone: "UTC".into(),
+            automatic: true,
+        };
+        assert!(handoff_automatic(Some(&auto_card), &reviewer));
+        // Approval-only card never escalates to automatic even when target has automatic=true.
+        let manual_card = automation::Assignment {
+            automatic: false,
+            ..auto_card
+        };
+        assert!(!handoff_automatic(Some(&manual_card), &builder));
+        // Unassigned card handed off interactively uses target's own configured default.
+        assert!(handoff_automatic(None, &builder));
+        assert!(!handoff_automatic(None, &reviewer));
+
+        // Column normalization handles common LLM aliases cleanly.
+        assert_eq!(normalize_column("in_progress").unwrap(), "progress");
+        assert_eq!(normalize_column(" In Progress ").unwrap(), "progress");
+        assert_eq!(normalize_column("REVIEW").unwrap(), "review");
+        assert!(normalize_column("archived").is_err());
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

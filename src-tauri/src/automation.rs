@@ -432,12 +432,29 @@ pub fn setup(app: &tauri::AppHandle) {
 pub fn shutdown(app: &tauri::AppHandle) {
     app.state::<Store>().stopped.store(true, Ordering::Release);
 }
+fn is_transient_start_error(error: &str) -> bool {
+    error.contains("Another turn is working in this workspace")
+        || error.contains("Another scheduled run is already active")
+        || error.contains("Close the continued terminal in this project")
+        || error.contains("Scheduled work and chat cannot run together")
+        || error.contains("Velum is preparing an app update")
+        || error.contains("This schedule changed before it started")
+}
 fn tick(app: &tauri::AppHandle) -> Result<(), String> {
     if app.state::<crate::runner::AgentState>().work_blocked() {
         return Ok(());
     }
     let snapshot = app.state::<Store>().view().snapshot;
     if let Some(run) = snapshot.runs.iter().find(|r| r.status == "running") {
+        // When the provider process has finished and `spawn_reader` is applying
+        // `bot_actions` (e.g., reassigning the card for a handoff) right before
+        // `automation::finish`, do not misread the reassignment as cancellation.
+        if app
+            .state::<crate::runner::AgentState>()
+            .session_finishing(&run.session_id)
+        {
+            return Ok(());
+        }
         let (waiting, waited) = app
             .state::<crate::runner::AgentState>()
             .review_wait(&run.session_id);
@@ -491,7 +508,11 @@ fn tick(app: &tauri::AppHandle) -> Result<(), String> {
         })();
         if let Err(reason) = current {
             app.state::<Store>().edit(|s| {
-                if let Some(j) = s.jobs.iter_mut().find(|j| j.id == run.job_id) {
+                if let Some(j) = s
+                    .jobs
+                    .iter_mut()
+                    .find(|j| j.id == run.job_id && j.assignment.bot_id == run.bot_id)
+                {
                     j.last_error = reason.clone();
                 }
                 if let Some(r) = s.runs.iter_mut().find(|r| r.id == run.id) {
@@ -538,6 +559,9 @@ fn tick(app: &tauri::AppHandle) -> Result<(), String> {
             continue;
         }
         if let Err(error) = start(app, &job.id, false) {
+            if is_transient_start_error(&error) {
+                continue;
+            }
             app.state::<Store>().edit(|s| {
                 if let Some(j) = s.jobs.iter_mut().find(|j| j.id == job.id) {
                     j.paused = true;
@@ -547,7 +571,7 @@ fn tick(app: &tauri::AppHandle) -> Result<(), String> {
                 Ok(())
             })?;
             changed(app);
-            break;
+            continue;
         }
         if app
             .state::<Store>()
@@ -660,13 +684,17 @@ fn start(app: &tauri::AppHandle, id: &str, manual: bool) -> Result<(), String> {
         live.status = "running".into();
         live.last_error.clear();
         live.next_run = next_due(&live.assignment.cron, &live.assignment.timezone, time)?;
+        // Consume any pending handoff note into this launch (both automatic and
+        // manual "Run now" launches must receive it, and later cron runs should
+        // not re-send stale handoff context).
+        let handoff_note = std::mem::take(&mut live.handoff);
         if manual {
             live.paused = false;
             live.failures = 0;
             live.chain = 0;
-            live.handoff.clear();
         }
         job = live.clone();
+        job.handoff = handoff_note;
         s.runs
             .retain(|r| r.status == "running" || r.finished_at.is_some());
         if s.runs.len() >= 100 {
@@ -722,6 +750,18 @@ fn start(app: &tauri::AppHandle, id: &str, manual: bool) -> Result<(), String> {
         Ok::<(), String>(())
     })();
     if let Err(error) = launch {
+        if !job.handoff.is_empty() {
+            let _ = store.edit(|s| {
+                if let Some(live) = s
+                    .jobs
+                    .iter_mut()
+                    .find(|j| j.id == id && j.handoff.is_empty())
+                {
+                    live.handoff = job.handoff.clone();
+                }
+                Ok(())
+            });
+        }
         finish(app, &session_id, "failed", "", Some(error.clone()), None)?;
         return Err(error);
     }
@@ -896,6 +936,9 @@ pub fn handoff(
             .ok_or("Handoff schedule could not be found.")?;
         j.chain = chain;
         j.handoff = shorten(summary, 4000);
+        j.paused = false;
+        j.failures = 0;
+        j.last_error.clear();
         j.next_run = now() + 5;
         Ok(())
     })?;
@@ -1115,6 +1158,8 @@ mod tests {
                     output: String::new(),
                     detail: String::new(),
                     max_minutes: 20,
+                    input_tokens: None,
+                    output_tokens: None,
                 });
                 Ok(())
             })
@@ -1202,5 +1247,26 @@ mod tests {
         store.sync(workspace, &board).unwrap();
         assert_eq!(store.view().snapshot.jobs[0].status, "approval");
         fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn transient_start_errors_are_distinguished_from_config_blockers() {
+        assert!(is_transient_start_error(
+            "Another turn is working in this workspace. Try again when it finishes."
+        ));
+        assert!(is_transient_start_error(
+            "Another scheduled run is already active."
+        ));
+        assert!(is_transient_start_error(
+            "Close the continued terminal in this project before starting scheduled work."
+        ));
+        assert!(is_transient_start_error(
+            "Velum is preparing an app update. Try again when it opens."
+        ));
+        assert!(!is_transient_start_error(
+            "Neon is disabled. Enable the bot before running its tasks."
+        ));
+        assert!(!is_transient_start_error(
+            "Choose a model for Neon before scheduling work."
+        ));
     }
 }

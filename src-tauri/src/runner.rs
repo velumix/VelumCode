@@ -371,6 +371,13 @@ impl AgentState {
             s.stop();
         }
     }
+    /// True when the session is registered and its provider process is not
+    /// currently executing (e.g., finishing `bot_actions::apply` before
+    /// `automation::finish`, or between `agent_new` and `agent_send`).
+    pub fn session_finishing(&self, id: &str) -> bool {
+        let session = self.sessions.lock().ok().and_then(|s| s.get(id).cloned());
+        session.is_some_and(|s| !*s.running.lock().unwrap())
+    }
     pub fn review_wait(&self, id: &str) -> (bool, u64) {
         let session = self
             .sessions
@@ -1122,7 +1129,8 @@ fn spawn_reader(
                             *text = clean;
                             final_action = output.action;
                             final_proposal = output.memory;
-                            invalid_action |= output.invalid;
+                            invalid_action |= output.action_invalid;
+                            invalid_proposal |= output.memory_invalid;
                         }
                     } else if memory_mode != crate::memory::Capture::Manual {
                         if let AgentEvent::AssistantDelta { text } = &mut event {
@@ -1420,7 +1428,9 @@ fn spawn_reader(
                 *session.shared_memory.lock().unwrap() = crate::memory::Session::default();
             }
             if matches!(&terminal,Some(AgentEvent::TurnEnd{status,..}) if status=="completed") {
-                if memory_filter.invalid || invalid_proposal || bot_output.invalid {
+                let bad_memory =
+                    memory_filter.invalid || invalid_proposal || bot_output.memory_invalid;
+                if bad_memory {
                     emit(
                         &app,
                         &id,
@@ -1430,12 +1440,10 @@ fn spawn_reader(
                         },
                     );
                 }
-                let valid_memory =
-                    !(memory_filter.invalid || invalid_proposal || bot_output.invalid);
-                if let Some(proposal) = bot_output
-                    .memory
+                let valid_memory = !bad_memory;
+                if let Some(proposal) = final_proposal
+                    .or(bot_output.memory)
                     .or(memory_filter.proposal)
-                    .or(final_proposal)
                     .filter(|_| valid_memory)
                 {
                     let private = session
@@ -1468,30 +1476,42 @@ fn spawn_reader(
                     }
                 }
                 if let Some(context) = &action_context {
-                    if invalid_action || bot_output.invalid {
-                        let text="Incomplete or duplicate bot actions were skipped. The board was not changed.".to_owned();
-                        action_error = Some(text.clone());
-                        emit(&app, &id, AgentEvent::Notice { text });
-                    } else if let Some(action) = bot_output.action.or(final_action) {
-                        let result = crate::bot_actions::apply(
-                            &app,
-                            &session.workspace.display().to_string(),
-                            &id,
-                            context,
-                            &action,
-                        );
-                        let text = match result {
-                            Ok(text) => {
-                                action_report = Some(text.clone());
-                                text
-                            }
-                            Err(e) => {
-                                let text = format!("Bot actions: {e}");
-                                action_error = Some(text.clone());
-                                text
-                            }
-                        };
-                        emit(&app, &id, AgentEvent::Notice { text });
+                    // Prefer a complete, valid TurnEnd action if the provider
+                    // supplied one; otherwise fall back to the streamed parser.
+                    let chosen_action = if !invalid_action && final_action.is_some() {
+                        Ok(final_action)
+                    } else if invalid_action || bot_output.action_invalid {
+                        Err("Incomplete or duplicate bot actions were skipped. The board was not changed.".to_owned())
+                    } else {
+                        Ok(bot_output.action)
+                    };
+                    match chosen_action {
+                        Err(text) => {
+                            action_error = Some(text.clone());
+                            emit(&app, &id, AgentEvent::Notice { text });
+                        }
+                        Ok(Some(action)) => {
+                            let result = crate::bot_actions::apply(
+                                &app,
+                                &session.workspace.display().to_string(),
+                                &id,
+                                context,
+                                &action,
+                            );
+                            let text = match result {
+                                Ok(text) => {
+                                    action_report = Some(text.clone());
+                                    text
+                                }
+                                Err(e) => {
+                                    let text = format!("Bot actions: {e}");
+                                    action_error = Some(text.clone());
+                                    text
+                                }
+                            };
+                            emit(&app, &id, AgentEvent::Notice { text });
+                        }
+                        Ok(None) => {}
                     }
                 }
             }

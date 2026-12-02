@@ -39,6 +39,7 @@ type Props = {
   onClose: () => void;
   onChat?: (p: BotProfile) => void | Promise<void>;
   chatLabel?: string;
+  activeBotId?: string;
   onChange?: () => void;
   openFolder?: (id: string) => Promise<void>;
   readOnly?: boolean;
@@ -118,9 +119,20 @@ export default function BotsPanel(props: Props) {
     };
     void load();
     const timer = setInterval(() => void load(), 5000);
+    let unlisten: (() => void) | undefined;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      import("@tauri-apps/api/event")
+        .then(({ listen }) => listen("automation-changed", () => void load()))
+        .then((fn) => {
+          if (alive) unlisten = fn;
+          else fn();
+        })
+        .catch(() => {});
+    }
     return () => {
       alive = false;
       clearInterval(timer);
+      unlisten?.();
     };
   }, [page]);
 
@@ -212,7 +224,9 @@ export default function BotsPanel(props: Props) {
         />
       </Suspense>
     );
-  const result = jobs?.runs.find((r) => r.id === selectedRun);
+  const result = jobs?.runs.find(
+    (r) => r.id === selectedRun || r.session_id === selectedRun,
+  );
   return (
     <div className="bots-overlay">
       <div
@@ -787,14 +801,24 @@ export default function BotsPanel(props: Props) {
                         {props.onChat && (
                           <button
                             className="bot-primary"
-                            disabled={!bot.enabled || busy}
+                            disabled={
+                              !bot.enabled ||
+                              busy ||
+                              (props.chatLabel === "Hand off" &&
+                                !!props.activeBotId &&
+                                bot.id === props.activeBotId)
+                            }
                             onClick={() =>
                               void run(async () => {
                                 await props.onChat!(bot);
                               })
                             }
                           >
-                            {props.chatLabel || "Chat"}
+                            {props.chatLabel === "Hand off" &&
+                            props.activeBotId &&
+                            bot.id === props.activeBotId
+                              ? "Current bot"
+                              : props.chatLabel || "Chat"}
                           </button>
                         )}
                         <button onClick={() => edit(bot)}>
@@ -880,6 +904,12 @@ export default function BotsPanel(props: Props) {
                                   (p) => p.id === job.assignment.bot_id,
                                 )?.name || "Removed bot"}{" "}
                                 · {job.status}
+                                {job.assignment.automatic
+                                  ? " · Automatic"
+                                  : " · Approval"}
+                                {job.chain > 0
+                                  ? ` · Handoff ${job.chain}/4`
+                                  : ""}
                                 {job.paused ? " · Paused" : ""}
                               </p>
                               <small>
@@ -891,6 +921,11 @@ export default function BotsPanel(props: Props) {
                                   ? ` · Next: ${when(job.next_run)}`
                                   : ""}
                               </small>
+                              {job.handoff && (
+                                <p className="bot-help">
+                                  Handoff queued: {job.handoff}
+                                </p>
+                              )}
                               {job.last_error && (
                                 <p className="bot-error">{job.last_error}</p>
                               )}

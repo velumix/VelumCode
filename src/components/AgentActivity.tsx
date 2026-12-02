@@ -22,7 +22,6 @@ export default function AgentActivity({
   busy,
   stopped = false,
   children,
-  onOpenDashboard,
   touchedFiles,
   categoryBadges,
   thoughtPreview,
@@ -43,13 +42,16 @@ export default function AgentActivity({
   onInspectFile?: (path: string) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const inlineSummary =
+    !busy && categoryBadges && categoryBadges.length > 0
+      ? categoryBadges.map((cat) => `${cat.label} ${cat.count}`).join(' · ')
+      : '';
   const hasPreview =
     !open &&
     Boolean(
       thoughtPreview ||
         (touchedFiles && touchedFiles.length > 0) ||
-        swarmSummary ||
-        (!busy && categoryBadges && categoryBadges.length > 0)
+        swarmSummary
     );
 
   return (
@@ -77,24 +79,11 @@ export default function AgentActivity({
                     ? 'Activity stopped'
                     : `${count} ${count === 1 ? 'action' : 'actions'} completed`}
             </strong>
+            {inlineSummary && <em className="activity-inline-meta">{inlineSummary}</em>}
             <span>{busy ? `${count} ${count === 1 ? 'action' : 'actions'} so far` : open ? 'Hide log' : 'View log'}</span>
           </span>
           <Icon name="down" size={13} />
         </button>
-        {onOpenDashboard && (
-          <button
-            type="button"
-            className="sd-action-chip activity-dashboard-btn"
-            title="Open Tool Log in Dashboard"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenDashboard();
-            }}
-          >
-            <Icon name="board" size={12} />
-            <span>Dashboard</span>
-          </button>
-        )}
       </div>
 
       {hasPreview && (
@@ -115,11 +104,6 @@ export default function AgentActivity({
               </span>
             </span>
           )}
-          {categoryBadges?.map((cat) => (
-            <span key={cat.key} className={`activity-cat-pill cat-${cat.key}`}>
-              {cat.label} · {cat.count}
-            </span>
-          ))}
           {touchedFiles?.map((file) => {
             const label = file.path.split(/[\\/]/).pop() || file.path;
             return (

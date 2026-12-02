@@ -287,3 +287,75 @@ test("handoff opens the target bot with context and keeps the source conversatio
     ),
   ).toBe(1);
 });
+test("activity navigation matches run session_id and schedules show queued handoff metadata", async ({
+  page,
+}) => {
+  await boot(page);
+  await create(page, "Neon");
+  await page.getByRole("button", { name: "Save bot", exact: true }).click();
+  await page.getByRole("button", { name: "Close bots" }).click();
+  const botId = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("qa-bots")!)[0].id,
+  );
+  await page.evaluate((id: string) => {
+    const w = window as any;
+    w.qa.jobs = {
+      enabled: true,
+      jobs: [
+        {
+          id: "job-handoff",
+          workspace: "C:\\workspace",
+          card_id: "card-1",
+          title: "Verify handoff chain",
+          assignment: {
+            bot_id: id,
+            cron: "*/15 * * * *",
+            timezone: "UTC",
+            automatic: true,
+          },
+          status: "scheduled",
+          next_run: 1800000000,
+          paused: false,
+          last_error: "",
+          failures: 0,
+          chain: 2,
+          handoff: "Completed research. Please implement the fix.",
+          day: 0,
+          day_runs: 1,
+        },
+      ],
+      runs: [
+        {
+          workspace: "C:\\workspace",
+          id: "session-match-1",
+          job_id: "job-handoff",
+          session_id: "bot-run-session-match-1",
+          bot_id: id,
+          bot_name: "Neon",
+          provider: "muse",
+          options: { model: "test", reasoning: "high" },
+          task: "Verify handoff chain",
+          started_at: 1800000000,
+          finished_at: 1800000060,
+          status: "completed",
+          output: "Handoff completed cleanly.",
+          detail: "Applied 1 Kanban action(s).",
+          max_minutes: 20,
+        },
+      ],
+      warning: null,
+    };
+    w.qa.pendingNavigation = "bot-run-session-match-1";
+    w.qa.emit("desktop-navigation", null);
+  }, botId);
+  await expect(page.locator(".bot-run-detail")).toContainText(
+    "Handoff completed cleanly.",
+  );
+  await page.getByRole("button", { name: "Back to activity" }).click();
+  await page.getByRole("button", { name: "Schedules", exact: true }).click();
+  await expect(page.locator(".bot-job")).toContainText("Automatic");
+  await expect(page.locator(".bot-job")).toContainText("Handoff 2/4");
+  await expect(page.locator(".bot-job")).toContainText(
+    "Completed research. Please implement the fix.",
+  );
+});

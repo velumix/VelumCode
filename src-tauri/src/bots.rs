@@ -225,6 +225,17 @@ impl Store {
             }
         }
         profiles.sort_by_key(|p| p.name.to_lowercase());
+        let mut seen_names = std::collections::HashSet::new();
+        let mut warned_names = std::collections::HashSet::new();
+        for p in &profiles {
+            let key = p.name.trim().to_ascii_lowercase();
+            if !seen_names.insert(key.clone()) && warned_names.insert(key) {
+                warnings.push(format!(
+                    "Multiple bots are named \"{}\". Remove or rename duplicate profiles so handoffs stay unambiguous.",
+                    p.name
+                ));
+            }
+        }
         Ok(View {
             profiles,
             root: self.root.display().to_string(),

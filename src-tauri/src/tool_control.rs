@@ -169,7 +169,7 @@ impl Browser {
         }
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir());
+            .unwrap_or_else(std::env::temp_dir);
         let profile = base.join("Velum Code").join("browser-profile");
         std::fs::create_dir_all(&profile)
             .map_err(|_| "Cannot create the Velum browser profile.")?;

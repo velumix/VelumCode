@@ -985,7 +985,11 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
   const inputRef = useRef(input); inputRef.current = input;
   useEffect(() => {
     onPluginHandle(sessionId, {
-      messages: () => blocksRef.current.filter(b => (b.kind === "user" && !b.notSent) || b.kind === "assistant").map(b => ({ role: b.kind, text: "text" in b ? b.text : "" })),
+      messages: () =>
+        blocksRef.current
+          .filter((b) => (b.kind === "user" && !b.notSent) || b.kind === "assistant")
+          .map((b) => ({ role: b.kind, text: "text" in b ? b.text : "" }))
+          .filter((m) => m.text.trim().length > 0),
       insert: text => {
         const next = inputRef.current ? `${inputRef.current}\n\n${text}` : text;
         if (next.length > 64000) throw new Error("The result would exceed your draft’s 64,000-character limit. Shorten the draft first.");
@@ -1017,12 +1021,27 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
 
   useEffect(() => {
     let mounted = true;
-    void invoke<BotView>("bots_request", { request: { action: "list" } })
-      .then((view) => {
-        if (mounted && view?.profiles) setAvailableBots(view.profiles);
-      })
-      .catch(() => {});
-    return () => { mounted = false; };
+    const refresh = () =>
+      void invoke<BotView>("bots_request", { request: { action: "list" } })
+        .then((view) => {
+          if (mounted && view?.profiles) setAvailableBots(view.profiles);
+        })
+        .catch(() => {});
+    refresh();
+    let unlisten: (() => void) | undefined;
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      import("@tauri-apps/api/event")
+        .then(({ listen }) => listen("bots-changed", refresh))
+        .then((fn) => {
+          if (mounted) unlisten = fn;
+          else fn();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      mounted = false;
+      unlisten?.();
+    };
   }, []);
 
   const peers = useMemo(() => {
@@ -2180,35 +2199,64 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
                   const isLatestAssistant = lastAssistant?.id === b.id;
                   const blockIndex = blocks.findIndex((x) => x.id === b.id);
                   let retryPrompt = "";
+                  let isTurnContinuation = false;
                   for (let idx = blockIndex - 1; idx >= 0; idx--) {
                     const prev = blocks[idx];
                     if (prev?.kind === "user") {
                       retryPrompt = parseAttachedImage(prev.text).cleanText.trim();
                       break;
                     }
+                    if (prev?.kind === "assistant") {
+                      isTurnContinuation = true;
+                    }
                   }
+                  let isLastInTurn = true;
+                  let isCurrentTurn = true;
+                  for (let idx = blockIndex + 1; idx < blocks.length; idx++) {
+                    const next = blocks[idx];
+                    if (next?.kind === "user") {
+                      isCurrentTurn = false;
+                      break;
+                    }
+                    if (next?.kind === "assistant") {
+                      isLastInTurn = false;
+                    }
+                  }
+                  const showResponseActions =
+                    !b.open && isLastInTurn && !(running && isCurrentTurn);
                   return (
-                    <div key={b.id} className="msg assistant">
-                      <div className="message-header">
-                        <span className="message-avatar muse-avatar">{bot ? <BotAvatar bot={bot} size={38} status={b.open && running ? orbStatus : "idle"} /> : <VelumMark size={38} status={b.open && running ? orbStatus : "idle"} />}</span>
-                        <div className="message-author">
-                          <strong>
-                            {bot?.name || providerNames[provider]}
-                            <span className="assistant-badge">{bot ? providerNames[provider] : 'AI'}</span>
-                            <span className="msg-model-chip">{options.model || providerNames[provider]}</span>
-                            {b.open && running && <span className="msg-streaming-pill">Generating…</span>}
-                          </strong>
+                    <div
+                      key={b.id}
+                      className={`msg assistant${isTurnContinuation ? " continuation" : ""}`}
+                    >
+                      {!isTurnContinuation ? (
+                        <div className="message-header">
+                          <span className="message-avatar muse-avatar">{bot ? <BotAvatar bot={bot} size={38} status={b.open && running ? orbStatus : "idle"} /> : <VelumMark size={38} status={b.open && running ? orbStatus : "idle"} />}</span>
+                          <div className="message-author">
+                            <strong>
+                              {bot?.name || providerNames[provider]}
+                              <span className="assistant-badge">{bot ? providerNames[provider] : 'AI'}</span>
+                              <span className="msg-model-chip">{options.model || providerNames[provider]}</span>
+                              {b.open && running && <span className="msg-streaming-pill">Generating…</span>}
+                            </strong>
+                          </div>
+                          <CopyButton text={b.text} />
+                          <button type="button" className="msg-action-btn" title="Remember this answer" aria-label="Remember this answer" onClick={()=>onRemember(b.text)}><Icon name="memory" size={15}/></button>
                         </div>
-                        <CopyButton text={b.text} />
-                        <button type="button" className="msg-action-btn" title="Remember this answer" aria-label="Remember this answer" onClick={()=>onRemember(b.text)}><Icon name="memory" size={15}/></button>
-                      </div>
+                      ) : (
+                        <div className="continuation-actions">
+                          {b.open && running && <span className="msg-streaming-pill">Generating…</span>}
+                          <CopyButton text={b.text} />
+                          <button type="button" className="msg-action-btn" title="Remember this answer" aria-label="Remember this answer" onClick={()=>onRemember(b.text)}><Icon name="memory" size={15}/></button>
+                        </div>
+                      )}
                       <Markdown text={b.text} />
-                      {!b.open && (
+                      {showResponseActions && (
                         <div className={`response-actions${isLatestAssistant ? ' latest-response' : ''}`}>
                           <button type="button" onClick={()=>setCorrection({id:b.id,answer:b.text})}>
                             <Icon name="edit" size={14}/>Correct response
                           </button>
-                          {retryPrompt && (
+                          {retryPrompt && isLatestAssistant && (
                             <button
                               type="button"
                               className="response-retry-btn"

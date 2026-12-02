@@ -388,10 +388,13 @@ export default function App() {
     tab.workspace = active?.workspace;
     tab.title = targetBot.name;
     if (active) {
-      const messages = pluginHandles.current.get(active.id)?.messages().slice(-4) || [];
+      const messages = (pluginHandles.current.get(active.id)?.messages() || [])
+        .filter(m => m.text.trim().length > 0)
+        .slice(-4);
       const excerpt = messages.map(m => `${m.role}: ${m.text}`).join('\n\n').slice(-8000);
       const activeName = bots.find(b => b.id === active.bot_id)?.name || providerNames[active.provider];
-      saveDraft(tab.id, `Handoff from ${activeName} to ${targetBot.name}.\n\nRelevant conversation context (reference only):\n${excerpt}\n\nReview the current workspace and Kanban, then continue with the next appropriate step.`);
+      const contextSection = excerpt ? `\n\nRelevant conversation context (reference only):\n${excerpt}` : '';
+      saveDraft(tab.id, `Handoff from ${activeName} to ${targetBot.name}.${contextSection}\n\nReview the current workspace and Kanban, then continue with the next appropriate step.`);
     }
     setTabs(tabs => [...tabs, tab]);
     setActiveId(tab.id);
@@ -722,7 +725,7 @@ export default function App() {
         setBotPanel('handoff');
         return;
       }
-      const found = bots.find(b => (detail.botId && b.id === detail.botId) || (detail.botName && b.name.toLowerCase() === detail.botName.toLowerCase()));
+      const found = bots.find(b => b.enabled && ((detail.botId && b.id === detail.botId) || (detail.botName && b.name.toLowerCase() === detail.botName.toLowerCase())));
       if (found) {
         handoffToBot(found);
       } else {
@@ -956,7 +959,7 @@ export default function App() {
       {pluginPanel && <Suspense fallback={null}><PluginPanel plugins={plugins} selection={pluginPanel.selection} onClose={() => setPluginPanel(null)} onRefresh={refreshPlugins} workspace={activeTab?.workspace || ""} messages={() => pluginHandles.current.get(activeTab?.id)?.messages() || []} onInsert={text => { pluginHandles.current.get(activeTab?.id)?.insert(text); focusComposer(); }} /></Suspense>}
       {skillPanel && <Suspense fallback={null}><SkillsPanel skills={skills} activeSkillIds={activeTab?.skill_ids || []} onToggleSkill={activeTab ? (id, on) => toggleTabSkill(activeTab.id, id, on) : undefined} onRefresh={refreshSkills} onClose={() => setSkillPanel(false)} /></Suspense>}
       {memory&&<Suspense fallback={null}><MemoryPanel initialFilter={memory.initialFilter} ownerName={bots.find(b=>b.id===memory.bot_id)?.name} seed={memory.seed} onClose={()=>setMemory(null)} request={(request)=>invoke<MemoryView>(memory.bot_id?'bots_memory':'memory_request',{workspace:memory.workspace,request,id:memory.bot_id})} openVault={()=>memory.bot_id?invoke('bots_open',{id:memory.bot_id,memory:true}):invoke("memory_open")}/></Suspense>}
-      {botPanel&&<Suspense fallback={null}><BotsPanel initialRunSessionId={botRunTarget} renderInteractions={id => <DesktopInteractions key={id} sessionId={id}/>} initialPage={botPanel==='activity'?'activity':'profiles'} openMemory={id=>invoke('bots_open',{id,memory:true})} workspace={activeTab?.workspace||''} provider={activeTab?.provider||'muse'} options={activeTab?.options||{model:'',reasoning:''}} request={request=>invoke<BotView>('bots_request',{request})} automation={request=>invoke('automation_request',{request})} memory={(id,request)=>invoke<MemoryView>('bots_memory',{id,workspace:activeTab?.workspace||'',request})} loadModels={(provider,refresh)=>invoke<ModelCatalog>('provider_models',{provider,refresh})} openFolder={id=>invoke('bots_open',{id})} onClose={()=>{setBotPanel(null);setBotRunTarget(undefined);}} chatLabel={botPanel==='handoff'?'Hand off':'Chat'} onChat={openBot} onChange={()=>void refreshBots()} skills={skills}/></Suspense>}
+      {botPanel&&<Suspense fallback={null}><BotsPanel initialRunSessionId={botRunTarget} renderInteractions={id => <DesktopInteractions key={id} sessionId={id}/>} initialPage={botPanel==='activity'?'activity':'profiles'} openMemory={id=>invoke('bots_open',{id,memory:true})} workspace={activeTab?.workspace||''} provider={activeTab?.provider||'muse'} options={activeTab?.options||{model:'',reasoning:''}} request={request=>invoke<BotView>('bots_request',{request})} automation={request=>invoke('automation_request',{request})} memory={(id,request)=>invoke<MemoryView>('bots_memory',{id,workspace:activeTab?.workspace||'',request})} loadModels={(provider,refresh)=>invoke<ModelCatalog>('provider_models',{provider,refresh})} openFolder={id=>invoke('bots_open',{id})} onClose={()=>{setBotPanel(null);setBotRunTarget(undefined);}} chatLabel={botPanel==='handoff'?'Hand off':'Chat'} activeBotId={activeTab?.bot_id} onChat={openBot} onChange={()=>void refreshBots()} skills={skills}/></Suspense>}
     </div>
   );
 }
