@@ -86,6 +86,7 @@ export type AutomationRequest =
   | { action: "list" }
   | { action: "configure"; enabled: boolean }
   | { action: "pause"; id: string; paused: boolean }
+  | { action: "set_automatic"; id: string; automatic: boolean }
   | { action: "run" | "stop"; id: string }
   | { action: "preview"; cron: string; timezone: string };
 export const localTimezone = () =>

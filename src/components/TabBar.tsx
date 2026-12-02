@@ -27,6 +27,8 @@ interface TabBarProps {
   onSkills: () => void;
   onKanban: () => void;
   onBots: () => void;
+  onBotDashboard?: () => void;
+  liveBotsCount?: number;
   workspace?: string;
 }
 
@@ -61,7 +63,7 @@ function pillDetail(t: TabInfo): string {
   return `${who} · ${sessionDetail(s)}`;
 }
 
-export default function TabBar({ tabs, activeId, onSelect, onClose, onNew, onCommands, onSettings, onPlugins, onSkills, onKanban, onBots, workspace }: TabBarProps) {
+export default function TabBar({ tabs, activeId, onSelect, onClose, onNew, onCommands, onSettings, onPlugins, onSkills, onKanban, onBots, onBotDashboard, liveBotsCount = 0, workspace }: TabBarProps) {
   const project = workspace?.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || "Your workspace";
   return (
     <aside className="sidebar" aria-label="Conversations">
@@ -125,6 +127,22 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onNew, onCom
       ))}
       </div>
       <div className="sidebar-footer">
+        {onBotDashboard && (
+          <button
+            type="button"
+            onClick={onBotDashboard}
+            aria-label="Bot Dashboard"
+            title="Live Bot Dashboard — monitor all bots, handoffs, and runs"
+          >
+            <Icon name="sparkles" size={18} />
+            <span>Bot Dashboard</span>
+            {liveBotsCount > 0 && (
+              <span className="guidance-review-count" aria-label={`${liveBotsCount} active`}>
+                {liveBotsCount}
+              </span>
+            )}
+          </button>
+        )}
         <button type="button" onClick={onBots} aria-label="Bots" title="Bots and schedules"><Icon name="chat" size={18}/><span>Bots</span></button>
         <button type="button" onClick={onKanban} disabled={!workspace} aria-label="Kanban" title="Workspace Kanban"><Icon name="board" size={18}/><span>Kanban</span></button>
         <button type="button" onClick={onPlugins} aria-label="Plugins" title="Plugins"><Icon name="code" size={18}/><span>Plugins</span></button>

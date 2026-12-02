@@ -126,6 +126,7 @@ pub enum Request {
     List {},
     Configure { enabled: bool },
     Pause { id: String, paused: bool },
+    SetAutomatic { id: String, automatic: bool },
     Run { id: String },
     Stop { id: String },
     Preview { cron: String, timezone: String },
@@ -945,6 +946,44 @@ pub fn handoff(
     changed(app);
     Ok(())
 }
+/// Stream live status/output updates for an active background run into memory
+/// so the Bot Dashboard can display real-time activity without disk churn.
+pub fn update_live(
+    app: &tauri::AppHandle,
+    session_id: &str,
+    detail: Option<&str>,
+    output: Option<&str>,
+) {
+    let store = app.state::<Store>();
+    let mut updated = false;
+    if let Ok(mut state) = store.state.lock() {
+        if let Some(run) = state
+            .runs
+            .iter_mut()
+            .find(|r| r.session_id == session_id && r.status == "running")
+        {
+            if let Some(d) = detail {
+                if !run.detail.starts_with("Waiting for your response.") {
+                    let next = shorten(d, 400);
+                    if run.detail != next {
+                        run.detail = next;
+                        updated = true;
+                    }
+                }
+            }
+            if let Some(o) = output {
+                let next = shorten(o, 16000);
+                if run.output != next {
+                    run.output = next;
+                    updated = true;
+                }
+            }
+        }
+    }
+    if updated {
+        changed(app);
+    }
+}
 pub fn chain(app: &tauri::AppHandle, session_id: &str) -> u32 {
     let store = app.state::<Store>();
     let s = store.state.lock().unwrap();
@@ -986,6 +1025,62 @@ pub fn request(app: &tauri::AppHandle, q: Request) -> Result<serde_json::Value, 
                     j.failures = 0;
                     j.last_error.clear();
                     j.next_run = next_due(&j.assignment.cron, &j.assignment.timezone, now())?;
+                }
+                Ok(())
+            })?;
+        }
+        Request::SetAutomatic { id, automatic } => {
+            let (workspace, card_id) = store
+                .state
+                .lock()
+                .unwrap()
+                .jobs
+                .iter()
+                .find(|j| j.id == id)
+                .map(|j| (j.workspace.clone(), j.card_id.clone()))
+                .ok_or("Task no longer exists.")?;
+            let board = app
+                .state::<kanban::Store>()
+                .request(&workspace, kanban::Request::Load {})?;
+            let mut card = board
+                .cards
+                .iter()
+                .find(|c| c.id == card_id)
+                .cloned()
+                .ok_or("This task no longer exists on the board.")?;
+            let assignment = card
+                .assignment
+                .as_mut()
+                .ok_or("This task is not assigned to a bot.")?;
+            let preserve_handoff = store
+                .state
+                .lock()
+                .unwrap()
+                .jobs
+                .iter()
+                .find(|j| j.id == id)
+                .map(|j| (j.chain, j.handoff.clone()))
+                .unwrap_or_default();
+            assignment.automatic = automatic;
+            let updated = app.state::<kanban::Store>().request(
+                &workspace,
+                kanban::Request::Save {
+                    revision: board.revision,
+                    card: Box::new(card),
+                },
+            )?;
+            let _ = app.emit("kanban-changed", &workspace);
+            store.sync(&workspace, &updated)?;
+            store.edit(|s| {
+                if let Some(j) = s.jobs.iter_mut().find(|j| j.id == id) {
+                    j.chain = preserve_handoff.0;
+                    j.handoff = preserve_handoff.1;
+                    if automatic && j.status == "scheduled" {
+                        j.paused = false;
+                        j.failures = 0;
+                        j.last_error.clear();
+                        j.next_run = now() + 5;
+                    }
                 }
                 Ok(())
             })?;

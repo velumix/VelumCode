@@ -200,6 +200,7 @@ export async function boot(page: Page, delay = 0, configure = true, waitForStart
             if(q.action==='configure')api.jobs.enabled=q.enabled;
             const job=api.jobs.jobs.find((j:any)=>j.id===q.id);
             if(q.action==='pause')job.paused=q.paused;
+            if(q.action==='set_automatic'&&job){job.assignment.automatic=q.automatic;if(job.status!=='complete'&&job.status!=='running')job.status=q.automatic?'scheduled':'approval';if(q.automatic)job.paused=false;}
             if(q.action==='run')job.status='running';
             if(q.action==='stop'){job.status='cancelled';job.paused=true;}
             return structuredClone(api.jobs);

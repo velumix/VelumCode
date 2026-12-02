@@ -988,6 +988,7 @@ async fn automation_request(
     let workspace_key = crate::automation::canonical(&workspace).map_err(bad)?;
     if let crate::automation::Request::Run { id }
     | crate::automation::Request::Pause { id, .. }
+    | crate::automation::Request::SetAutomatic { id, .. }
     | crate::automation::Request::Stop { id } = &request
     {
         let view = app.state::<crate::automation::Store>().view();

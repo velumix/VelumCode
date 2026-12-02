@@ -359,3 +359,82 @@ test("activity navigation matches run session_id and schedules show queued hando
     "Completed research. Please implement the fix.",
   );
 });
+test("Bot Dashboard monitors live runs, bot fleet, and enables automatic mode in one click", async ({
+  page,
+}) => {
+  await boot(page);
+  await create(page, "Researcher");
+  await page.getByRole("button", { name: "Automation", exact: true }).click();
+  await page.getByLabel("Run automatically on schedule").uncheck();
+  await page.getByRole("button", { name: "Save bot", exact: true }).click();
+  await page.getByRole("button", { name: "Close bots" }).click();
+  const botId = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("qa-bots")!)[0].id,
+  );
+  await page.evaluate((id: string) => {
+    const w = window as any;
+    w.qa.jobs = {
+      enabled: true,
+      jobs: [
+        {
+          id: "job-approval",
+          workspace: "C:\\workspace",
+          card_id: "card-2",
+          title: "Live handoff smoke test",
+          assignment: {
+            bot_id: id,
+            cron: "*/15 * * * *",
+            timezone: "UTC",
+            automatic: false,
+          },
+          status: "approval",
+          next_run: 1800000000,
+          paused: false,
+          last_error: "",
+          failures: 0,
+          chain: 1,
+          handoff: "Neon delegated this smoke test.",
+          day: 0,
+          day_runs: 0,
+        },
+      ],
+      runs: [
+        {
+          workspace: "C:\\workspace",
+          id: "live-run-1",
+          job_id: "job-approval",
+          session_id: "bot-run-live-run-1",
+          bot_id: id,
+          bot_name: "Researcher",
+          provider: "muse",
+          options: { model: "test", reasoning: "high" },
+          task: "Live handoff smoke test",
+          started_at: Math.floor(Date.now() / 1000) - 20,
+          finished_at: null,
+          status: "running",
+          output: "Inspecting obsidian-vault/00-Home.md now.",
+          detail: "Running read_file: obsidian-vault/00-Home.md",
+          max_minutes: 20,
+        },
+      ],
+      warning: null,
+    };
+    w.qa.emit("automation-changed", null);
+  }, botId);
+
+  await page.getByRole("button", { name: "Bot Dashboard", exact: true }).click();
+  await expect(page.locator(".bot-live-card")).toContainText(
+    "Running read_file: obsidian-vault/00-Home.md",
+  );
+  await expect(page.locator(".bot-live-stream")).toContainText(
+    "Inspecting obsidian-vault/00-Home.md now.",
+  );
+  await expect(page.locator(".bot-fleet-card")).toContainText("Auto: OFF");
+  await page.getByRole("button", { name: "Enable Auto for all", exact: true }).click();
+  await expect(page.locator(".bot-fleet-card")).toContainText("Auto: ON");
+  await expect(page.locator(".bot-job")).toContainText("Automatic");
+  expect(
+    (await new AxeBuilder({ page }).include(".bots-panel").analyze())
+      .violations,
+  ).toEqual([]);
+});

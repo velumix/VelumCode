@@ -22,7 +22,7 @@ import { getPreferences, updatePreferences, usePreferences } from "./preferences
 const SettingsPanel = lazy(() => import("./components/SettingsPanel"));
 import ProviderPicker from "./components/ProviderPicker";
 import ChoiceMenu from './components/ChoiceMenu';
-import { botPresets, type BotProfile, type BotView } from './bots';
+import { botPresets, type AutomationView, type BotProfile, type BotView } from './bots';
 import type { OrbStatus } from "./components/BotAvatar";
 import type {ModelCatalog} from './providers';
 const BotsPanel=lazy(()=>import('./components/BotsPanel'));
@@ -194,11 +194,29 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<"appearance" | "updates">("appearance");
   const [bots,setBots]=useState<BotProfile[]>([]);
-  const [botPanel,setBotPanel]=useState<'manage'|'handoff'|'activity'|null>(null);
+  const [botPanel,setBotPanel]=useState<'dashboard'|'manage'|'handoff'|'activity'|null>(null);
+  const [liveBgBotRuns, setLiveBgBotRuns] = useState(0);
   const [botRunTarget, setBotRunTarget] = useState<string | undefined>(undefined);
   const [gitInitialMode, setGitInitialMode] = useState<"workstation" | "github">("workstation");
   const refreshBots=useCallback(async()=>{const view=await invoke<BotView>('bots_request',{request:{action:'list'}});setBots(view?.profiles||[]);},[]);
   useEffect(()=>{void refreshBots().catch(()=>{});const registration=listen('bots-changed',()=>void refreshBots().catch(()=>{}));return()=>{void registration.then(off=>off());};},[refreshBots]);
+  useEffect(() => {
+    let alive = true;
+    const pollAutomation = () =>
+      void invoke<AutomationView>('automation_request', { request: { action: 'list' } })
+        .then((v) => {
+          if (alive && v?.runs) {
+            setLiveBgBotRuns(v.runs.filter((r) => r.status === 'running').length);
+          }
+        })
+        .catch(() => {});
+    pollAutomation();
+    const reg = listen('automation-changed', pollAutomation);
+    return () => {
+      alive = false;
+      void reg.then((off) => off());
+    };
+  }, []);
   const [plugins, setPlugins] = useState<InstalledPlugin[]>([]);
   const [pluginPanel, setPluginPanel] = useState<{ selection?: PluginSelection } | null>(null);
   const [skills, setSkills] = useState<InstalledSkill[]>([]);
@@ -643,6 +661,7 @@ export default function App() {
     { id: "cmd-dashboard-telemetry", title: "Mission Dashboard: View telemetry, context gauge & tokens", icon: "settings", run: () => window.dispatchEvent(new CustomEvent("velum:open-dashboard-tab", { detail: { tab: "telemetry" } })) },
     { id: "cmd-dashboard-github", title: "Mission Dashboard: Open integrated GitHub Hub", icon: "github", run: () => window.dispatchEvent(new CustomEvent("velum:open-dashboard-tab", { detail: { tab: "github" } })) },
     { id: "cmd-settings", title: "Open settings: themes, glass, layout, and preferences", hint: "Ctrl+,", icon: "settings", run: () => setSettingsOpen(true) },
+    { id: 'cmd-bot-dashboard', title: 'Open Live Bot Dashboard', icon: "sparkles", run: () => setBotPanel('dashboard') },
     { id: 'cmd-bots', title: 'Open bots and schedules', icon: "bot", run: () => setBotPanel('manage') },
     { id: "cmd-kanban", title: "Open workspace Kanban board", icon: "board", run: () => { if(activeTab?.workspace) setBoardWorkspace(activeTab.workspace); } },
     { id: "cmd-git", title: "Open Git branches and diff", icon: "branch", run: () => { if(activeTab?.workspace) { setGitInitialMode("workstation"); setGitWorkspace(activeTab.workspace); } } },
@@ -832,7 +851,7 @@ export default function App() {
         </div>
       )}
       <div className="app-body">
-      <TabBar tabs={tabs.map((t) => ({ ...t, bot:bots.find(b=>b.id===t.bot_id),model:t.options.model,mode:t.mode,status: tabStatus(t) }))} activeId={activeTab?.id ?? ""} onSelect={selectTab} onClose={closeTab} onNew={newTab} onCommands={togglePalette} onSettings={() => setSettingsOpen(true)} onBots={()=>setBotPanel('manage')} onPlugins={() => setPluginPanel({})} onSkills={() => setSkillPanel(true)} onKanban={()=>{if(activeTab?.workspace)setBoardWorkspace(activeTab.workspace);}} workspace={activeTab?.workspace} />
+      <TabBar tabs={tabs.map((t) => ({ ...t, bot:bots.find(b=>b.id===t.bot_id),model:t.options.model,mode:t.mode,status: tabStatus(t) }))} activeId={activeTab?.id ?? ""} onSelect={selectTab} onClose={closeTab} onNew={newTab} onCommands={togglePalette} onSettings={() => setSettingsOpen(true)} onBotDashboard={() => setBotPanel('dashboard')} liveBotsCount={liveBgBotRuns + tabs.filter((t) => t.bot_id && t.agentStatus.kind === 'running').length} onBots={()=>setBotPanel('manage')} onPlugins={() => setPluginPanel({})} onSkills={() => setSkillPanel(true)} onKanban={()=>{if(activeTab?.workspace)setBoardWorkspace(activeTab.workspace);}} workspace={activeTab?.workspace} />
       <main className="conversation-pane" aria-label="Current conversation">
       <div className="conversation-toolbar">
         <div className="conversation-heading">
@@ -959,7 +978,7 @@ export default function App() {
       {pluginPanel && <Suspense fallback={null}><PluginPanel plugins={plugins} selection={pluginPanel.selection} onClose={() => setPluginPanel(null)} onRefresh={refreshPlugins} workspace={activeTab?.workspace || ""} messages={() => pluginHandles.current.get(activeTab?.id)?.messages() || []} onInsert={text => { pluginHandles.current.get(activeTab?.id)?.insert(text); focusComposer(); }} /></Suspense>}
       {skillPanel && <Suspense fallback={null}><SkillsPanel skills={skills} activeSkillIds={activeTab?.skill_ids || []} onToggleSkill={activeTab ? (id, on) => toggleTabSkill(activeTab.id, id, on) : undefined} onRefresh={refreshSkills} onClose={() => setSkillPanel(false)} /></Suspense>}
       {memory&&<Suspense fallback={null}><MemoryPanel initialFilter={memory.initialFilter} ownerName={bots.find(b=>b.id===memory.bot_id)?.name} seed={memory.seed} onClose={()=>setMemory(null)} request={(request)=>invoke<MemoryView>(memory.bot_id?'bots_memory':'memory_request',{workspace:memory.workspace,request,id:memory.bot_id})} openVault={()=>memory.bot_id?invoke('bots_open',{id:memory.bot_id,memory:true}):invoke("memory_open")}/></Suspense>}
-      {botPanel&&<Suspense fallback={null}><BotsPanel initialRunSessionId={botRunTarget} renderInteractions={id => <DesktopInteractions key={id} sessionId={id}/>} initialPage={botPanel==='activity'?'activity':'profiles'} openMemory={id=>invoke('bots_open',{id,memory:true})} workspace={activeTab?.workspace||''} provider={activeTab?.provider||'muse'} options={activeTab?.options||{model:'',reasoning:''}} request={request=>invoke<BotView>('bots_request',{request})} automation={request=>invoke('automation_request',{request})} memory={(id,request)=>invoke<MemoryView>('bots_memory',{id,workspace:activeTab?.workspace||'',request})} loadModels={(provider,refresh)=>invoke<ModelCatalog>('provider_models',{provider,refresh})} openFolder={id=>invoke('bots_open',{id})} onClose={()=>{setBotPanel(null);setBotRunTarget(undefined);}} chatLabel={botPanel==='handoff'?'Hand off':'Chat'} activeBotId={activeTab?.bot_id} onChat={openBot} onChange={()=>void refreshBots()} skills={skills}/></Suspense>}
+      {botPanel&&<Suspense fallback={null}><BotsPanel initialRunSessionId={botRunTarget} renderInteractions={id => <DesktopInteractions key={id} sessionId={id}/>} initialPage={botPanel==='activity'?'activity':botPanel==='dashboard'?'dashboard':'profiles'} activeSessions={tabs.map((t) => ({ id: t.id, botId: t.bot_id, title: conversationTitle(t.title), running: t.agentStatus.kind === 'running', detail: t.agentStatus.kind === 'running' ? t.agentStatus.detail : undefined }))} onSelectSession={selectTab} openMemory={id=>invoke('bots_open',{id,memory:true})} workspace={activeTab?.workspace||''} provider={activeTab?.provider||'muse'} options={activeTab?.options||{model:'',reasoning:''}} request={request=>invoke<BotView>('bots_request',{request})} automation={request=>invoke('automation_request',{request})} memory={(id,request)=>invoke<MemoryView>('bots_memory',{id,workspace:activeTab?.workspace||'',request})} loadModels={(provider,refresh)=>invoke<ModelCatalog>('provider_models',{provider,refresh})} openFolder={id=>invoke('bots_open',{id})} onClose={()=>{setBotPanel(null);setBotRunTarget(undefined);}} chatLabel={botPanel==='handoff'?'Hand off':'Chat'} activeBotId={activeTab?.bot_id} onChat={openBot} onChange={()=>void refreshBots()} skills={skills}/></Suspense>}
     </div>
   );
 }

@@ -1004,6 +1004,10 @@ fn spawn_reader(
         let mut final_action = None;
         let mut invalid_action = false;
         let mut answer = String::new();
+        let is_bot_run = id.starts_with("bot-run-");
+        let mut last_live_push = std::time::Instant::now()
+            .checked_sub(std::time::Duration::from_secs(2))
+            .unwrap_or_else(std::time::Instant::now);
         let mut action_error = None;
         let mut action_report = None;
         let mut interaction_revision = u64::MAX;
@@ -1154,6 +1158,35 @@ fn spawn_reader(
                             if answer.len() < 16000 {
                                 answer.extend(text.chars().take(16000 - answer.len()));
                             }
+                            if is_bot_run
+                                && last_live_push.elapsed() >= std::time::Duration::from_millis(600)
+                            {
+                                last_live_push = std::time::Instant::now();
+                                crate::automation::update_live(
+                                    &app,
+                                    &id,
+                                    Some("Writing response…"),
+                                    Some(&answer),
+                                );
+                            }
+                        }
+                        AgentEvent::ToolStart { name, detail, .. } if is_bot_run => {
+                            last_live_push = std::time::Instant::now();
+                            let status = detail
+                                .as_deref()
+                                .filter(|d| !d.trim().is_empty())
+                                .map(|d| format!("Running {name}: {d}"))
+                                .unwrap_or_else(|| format!("Running {name}…"));
+                            crate::automation::update_live(&app, &id, Some(&status), Some(&answer));
+                        }
+                        AgentEvent::ToolEnd { .. } if is_bot_run => {
+                            last_live_push = std::time::Instant::now();
+                            crate::automation::update_live(
+                                &app,
+                                &id,
+                                Some("Thinking…"),
+                                Some(&answer),
+                            );
                         }
                         AgentEvent::TurnEnd {
                             text: Some(text), ..
