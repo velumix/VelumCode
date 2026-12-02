@@ -51,6 +51,23 @@ export default function RemotePanel({ onClose }: { onClose: () => void }) {
     };
   }, []);
 
+  useEffect(() => {
+    if (transport !== "usb") return;
+    let disposed = false;
+    let inFlight = false;
+    const poll = async () => {
+      if (disposed || inFlight) return;
+      inFlight = true;
+      try {
+        const devices = await invoke<UsbDevice[]>("remote_usb_devices");
+        if (!disposed) { setUsbDevices(devices); setUsbChecked(true); }
+      } catch { /* Manual refresh surfaces ADB setup errors. */ }
+      finally { inFlight = false; }
+    };
+    const timer = window.setInterval(() => void poll(), 2500);
+    return () => { disposed = true; clearInterval(timer); };
+  }, [transport]);
+
   const action = async (run: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true); setError("");

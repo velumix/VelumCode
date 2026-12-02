@@ -512,6 +512,16 @@
   .bot-grid {
   grid-template-columns: 1fr;
   }
+  .bot-fleet-grid {
+  grid-template-columns: 1fr;
+  }
+  .bot-live-head {
+  flex-wrap: wrap;
+  }
+  .bot-dash-controls {
+  margin-left: 0;
+  width: 100%;
+  }
   .bot-fields {
   grid-template-columns: 1fr;
   }

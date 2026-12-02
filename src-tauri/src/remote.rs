@@ -45,6 +45,7 @@ struct Inner {
     tailscale: tailscale::Status,
     error: Option<String>,
     usb: Option<UsbLink>,
+    usb_paused: bool,
 }
 
 pub struct Core {
@@ -168,6 +169,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             tailscale: tailscale::Status::default(),
             error: None,
             usb: None,
+            usb_paused: false,
         }),
         changes,
         operation: tokio::sync::Mutex::new(()),
@@ -176,6 +178,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(RemoteState(core));
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
+        maintain_usb(&handle).await;
         if resume {
             let _ = remote_enable(handle.clone(), true).await;
         } else {
@@ -203,6 +206,7 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 core.inner.lock().unwrap().error = Some("Tailscale disconnected. Check its connection, then enable remote access again.".into());
                 let _ = remote_check_tailscale(handle.clone()).await;
             }
+            maintain_usb(&handle).await;
         }
     });
     Ok(())
@@ -255,6 +259,101 @@ pub fn shutdown(app: &AppHandle) {
     }
 }
 
+async fn start_usb_listener(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    device: usb::Device,
+) -> Result<(), String> {
+    if app.asset_resolver().get("remote.html".into()).is_none() {
+        return Err("Build the phone interface and restart VelumCode.".into());
+    }
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, usb::PORT))
+        .await
+        .map_err(|_| {
+            "USB port 43827 is in use. Close the other app using that port and try again."
+        })?;
+    usb::connect(&device.serial).await?;
+    let (stop, stopped) = oneshot::channel();
+    core.inner.lock().unwrap().usb = Some(UsbLink {
+        device,
+        _stop: stop,
+    });
+    let web = WebState {
+        core: core.clone(),
+        app: Some(app.clone()),
+        usb: true,
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if axum::serve(listener, router(web))
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+            .is_err()
+        {
+            let _ = remote_usb_disconnect(handle).await;
+        }
+    });
+    Ok(())
+}
+
+async fn maintain_usb(app: &AppHandle) {
+    let Some(state) = app.try_state::<RemoteState>() else {
+        return;
+    };
+    let core = state.0.clone();
+    let Ok(_operation) = core.operation.try_lock() else {
+        return;
+    };
+    let (current, has_paired_usb, paused) = {
+        let inner = core.inner.lock().unwrap();
+        let now = remote_auth::now();
+        let paired = inner
+            .auth
+            .saved
+            .devices
+            .iter()
+            .any(|d| d.usb && d.expires_at > now);
+        (
+            inner.usb.as_ref().map(|link| link.device.clone()),
+            paired,
+            inner.usb_paused,
+        )
+    };
+    if let Some(device) = current {
+        let Ok(attached) = usb::devices().await else {
+            return;
+        };
+        let online = attached
+            .iter()
+            .any(|d| d.serial == device.serial && d.authorized);
+        if !online {
+            take_usb(&core);
+            publish(app, &core);
+        } else if !usb::tunnel_active(&device.serial).await {
+            let _ = usb::connect(&device.serial).await;
+        }
+        return;
+    }
+    if !has_paired_usb || paused || usb::executable().is_none() {
+        return;
+    }
+    let Ok(attached) = usb::devices().await else {
+        return;
+    };
+    for device in attached.into_iter().filter(|d| d.authorized) {
+        if matches!(
+            usb::find_installed_package(&device.serial).await,
+            Ok(Some(_))
+        ) && start_usb_listener(app, &core, device).await.is_ok()
+        {
+            publish(app, &core);
+            break;
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn remote_usb_devices() -> Result<Vec<usb::Device>, String> {
     usb::devices().await
@@ -264,6 +363,7 @@ pub async fn remote_usb_devices() -> Result<Vec<usb::Device>, String> {
 pub async fn remote_usb_disconnect(app: AppHandle) -> Status {
     let core = app.state::<RemoteState>().0.clone();
     let _operation = core.operation.lock().await;
+    core.inner.lock().unwrap().usb_paused = true;
     if let Some(device) = take_usb(&core) {
         usb::disconnect(&device.serial).await;
     }
@@ -275,6 +375,7 @@ pub async fn remote_usb_disconnect(app: AppHandle) -> Status {
 pub async fn remote_usb_connect(app: AppHandle, serial: String) -> Result<Status, String> {
     let core = app.state::<RemoteState>().0.clone();
     let _operation = core.operation.lock().await;
+    core.inner.lock().unwrap().usb_paused = false;
     let (device, package) = usb::require_phone(&serial).await?;
     let current = core
         .inner
@@ -287,37 +388,7 @@ pub async fn remote_usb_connect(app: AppHandle, serial: String) -> Result<Status
         return Err("Disconnect the current USB phone before connecting another.".into());
     }
     if current.is_none() {
-        if app.asset_resolver().get("remote.html".into()).is_none() {
-            return Err("Build the phone interface and restart VelumCode.".into());
-        }
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, usb::PORT))
-            .await
-            .map_err(|_| {
-                "USB port 43827 is in use. Close the other app using that port and try again."
-            })?;
-        usb::connect(&serial).await?;
-        let (stop, stopped) = oneshot::channel();
-        core.inner.lock().unwrap().usb = Some(UsbLink {
-            device,
-            _stop: stop,
-        });
-        let web = WebState {
-            core: core.clone(),
-            app: Some(app.clone()),
-            usb: true,
-        };
-        let handle = app.clone();
-        tauri::async_runtime::spawn(async move {
-            if axum::serve(listener, router(web))
-                .with_graceful_shutdown(async {
-                    let _ = stopped.await;
-                })
-                .await
-                .is_err()
-            {
-                let _ = remote_usb_disconnect(handle).await;
-            }
-        });
+        start_usb_listener(&app, &core, device).await?;
     } else {
         usb::connect(&serial).await?;
     }
@@ -1183,6 +1254,7 @@ mod tests {
                 tailscale: tailscale::Status::default(),
                 error: None,
                 usb: None,
+                usb_paused: false,
             }),
             changes,
             operation: tokio::sync::Mutex::new(()),

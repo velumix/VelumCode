@@ -189,4 +189,16 @@ public class MainActivityTest {
             shadowOf(android.os.Looper.getMainLooper()).idle();
         }
     }
+    @Test public void usbOfflineShowsWaitingStateAndCleansUpOnPause() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            activity.acceptAddress(DesktopAddress.USB_ORIGIN);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onReceivedError(web, request(DesktopAddress.USB_ORIGIN), null);
+            assertEquals(activity.getString(R.string.usb_offline),
+                    ((TextView) activity.findViewById(R.id.welcome_description)).getText().toString());
+            controller.pause();
+            activity.finish();
+        }
+    }
 }

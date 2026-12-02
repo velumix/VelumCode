@@ -47,6 +47,11 @@ import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity {
     private WebView web;
@@ -56,6 +61,9 @@ public final class MainActivity extends AppCompatActivity {
     private volatile DesktopAddress desktop;
     private String connectionUrl;
     private boolean loadFailed;
+    private boolean resumed;
+    private volatile boolean usbProbeRunning;
+    private final ExecutorService usbProbeExecutor = Executors.newSingleThreadExecutor();
     private ValueCallback<Uri[]> pictureCallback;
     private String pictureOrigin;
     private WebView pictureView;
@@ -64,6 +72,7 @@ public final class MainActivity extends AppCompatActivity {
             new ActivityResultContracts.PickVisualMedia(), this::finishPicture);
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable connectionTimeout = () -> showOffline(R.string.offline_description);
+    private final Runnable usbRetry = this::probeUsbAndReconnect;
     private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(new ScanContract(), result -> {
         if (result.getContents() != null) acceptAddress(result.getContents());
         else if (result.getOriginalIntent() != null
@@ -129,6 +138,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void connectUsb() {
+        if (desktop != null && desktop.usb) {
+            acceptAddress(DesktopAddress.USB_ORIGIN);
+            return;
+        }
         new AlertDialog.Builder(this).setTitle(R.string.usb_title).setMessage(R.string.usb_help)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.connect, (dialog, which) -> acceptAddress(DesktopAddress.USB_ORIGIN)).show();
@@ -329,6 +342,7 @@ public final class MainActivity extends AppCompatActivity {
     private void loadConnection() {
         if (connectionUrl == null || web == null) return;
         cancelPicture();
+        handler.removeCallbacks(usbRetry);
         ((TextView) findViewById(R.id.desktop_name)).setText(R.string.connecting);
         loadFailed = false;
         welcome.setVisibility(View.GONE);
@@ -337,6 +351,37 @@ public final class MainActivity extends AppCompatActivity {
         handler.removeCallbacks(connectionTimeout);
         handler.postDelayed(connectionTimeout, 25000);
         web.loadUrl(connectionUrl);
+    }
+
+    private void scheduleUsbRetry(long delayMs) {
+        handler.removeCallbacks(usbRetry);
+        if (resumed && loadFailed && desktop != null && desktop.usb && !isFinishing() && !isDestroyed()) {
+            handler.postDelayed(usbRetry, delayMs);
+        }
+    }
+
+    private void probeUsbAndReconnect() {
+        if (!resumed || !loadFailed || desktop == null || !desktop.usb || isFinishing() || isDestroyed() || usbProbeRunning) return;
+        usbProbeRunning = true;
+        try {
+            usbProbeExecutor.execute(() -> {
+                boolean reachable = false;
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress("127.0.0.1", 43827), 600);
+                    reachable = true;
+                } catch (IOException ignored) { } finally {
+                    usbProbeRunning = false;
+                }
+                final boolean ready = reachable;
+                handler.post(() -> {
+                    if (!resumed || !loadFailed || desktop == null || !desktop.usb || isFinishing() || isDestroyed()) return;
+                    if (ready) loadConnection();
+                    else scheduleUsbRetry(2500);
+                });
+            });
+        } catch (RuntimeException ignored) {
+            usbProbeRunning = false;
+        }
     }
 
     private void showOffline(int message) {
@@ -355,6 +400,7 @@ public final class MainActivity extends AppCompatActivity {
         primary.setOnClickListener(v -> loadConnection());
         ((Button) findViewById(R.id.paste_link)).setText(R.string.scan_another);
         findViewById(R.id.paste_link).setOnClickListener(v -> scan());
+        scheduleUsbRetry(2000);
     }
 
     private void enterAddress() {
@@ -397,6 +443,7 @@ public final class MainActivity extends AppCompatActivity {
     private void forgetDesktop() {
         cancelPicture();
         handler.removeCallbacks(connectionTimeout);
+        handler.removeCallbacks(usbRetry);
         web.stopLoading();
         web.loadUrl("about:blank");
         web.clearHistory();
@@ -421,12 +468,26 @@ public final class MainActivity extends AppCompatActivity {
         catch (ActivityNotFoundException e) { Toast.makeText(this, R.string.no_browser, Toast.LENGTH_LONG).show(); }
     }
 
-    @Override protected void onResume() { super.onResume(); if (web != null) { web.onResume(); if (loadFailed && desktop != null) loadConnection(); } }
-    @Override protected void onPause() { if (web != null) web.onPause(); super.onPause(); }
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (web != null) {
+            web.onResume();
+            if (loadFailed && desktop != null) loadConnection();
+        }
+    }
+    @Override protected void onPause() {
+        resumed = false;
+        handler.removeCallbacks(usbRetry);
+        if (web != null) web.onPause();
+        super.onPause();
+    }
     @Override protected void onStop() { CookieManager.getInstance().flush(); super.onStop(); }
     @Override protected void onDestroy() {
+        resumed = false;
         cancelPicture();
         handler.removeCallbacksAndMessages(null);
+        usbProbeExecutor.shutdownNow();
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

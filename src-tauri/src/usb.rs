@@ -37,6 +37,23 @@ pub fn executable() -> Option<PathBuf> {
     candidates.into_iter().find(|path| path.is_file())
 }
 
+fn error_message(stderr: &str) -> String {
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("unauthorized") {
+        "Unlock the phone and tap Allow on its USB debugging prompt, then try again.".into()
+    } else if lower.contains("offline") {
+        "The phone USB link went offline. Unplug and reconnect the USB cable, then try again."
+            .into()
+    } else if lower.contains("not found") {
+        "The USB phone disconnected. Check the cable and try again.".into()
+    } else if lower.contains("no permissions") {
+        "USB permission was denied. Reconnect the cable and allow USB debugging on the phone."
+            .into()
+    } else {
+        "USB command failed. Check the cable and allow USB debugging on the phone.".into()
+    }
+}
+
 async fn run(args: &[&str]) -> Result<String, String> {
     let mut command =
         Command::new(executable().ok_or(
@@ -45,15 +62,13 @@ async fn run(args: &[&str]) -> Result<String, String> {
     command.args(args).stdin(Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     command.creation_flags(0x08000000);
-    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+    let output = tokio::time::timeout(Duration::from_secs(15), command.output())
         .await
         .map_err(|_| "The phone did not respond. Unlock it and check its USB debugging prompt.")?
         .map_err(|e| format!("Could not run ADB: {e}"))?;
     if !output.status.success() {
         // Do not echo command arguments: opening the app includes a one-use invitation.
-        return Err(
-            "USB command failed. Check the cable and allow USB debugging on the phone.".into(),
-        );
+        return Err(error_message(&String::from_utf8_lossy(&output.stderr)));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -75,7 +90,9 @@ fn parse_devices(output: &str) -> Vec<Device> {
             let mut parts = line.split_whitespace();
             let serial = parts.next()?;
             let state = parts.next()?;
-            if !valid_serial(serial) || !matches!(state, "device" | "unauthorized" | "offline") {
+            if !valid_serial(serial)
+                || !matches!(state, "device" | "unauthorized" | "offline" | "authorizing")
+            {
                 return None;
             }
             let model = parts.find_map(|part| part.strip_prefix("model:"));
@@ -88,8 +105,39 @@ fn parse_devices(output: &str) -> Vec<Device> {
         .collect()
 }
 
+fn has_authorizing(output: &str) -> bool {
+    output.lines().any(|line| {
+        let mut parts = line.split_whitespace();
+        let Some(serial) = parts.next() else {
+            return false;
+        };
+        valid_serial(serial) && parts.next() == Some("authorizing")
+    })
+}
+
 pub async fn devices() -> Result<Vec<Device>, String> {
-    Ok(parse_devices(&run(&["devices", "-l"]).await?))
+    let mut output = run(&["devices", "-l"]).await?;
+    for _ in 0..4 {
+        if !has_authorizing(&output) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        output = run(&["devices", "-l"]).await?;
+    }
+    Ok(parse_devices(&output))
+}
+
+pub async fn find_installed_package(serial: &str) -> Result<Option<&'static str>, String> {
+    for package in PACKAGES {
+        let installed = run(&["-s", serial, "shell", "pm", "list", "packages", package]).await?;
+        if installed
+            .lines()
+            .any(|s| s.trim() == format!("package:{package}"))
+        {
+            return Ok(Some(package));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn require_phone(serial: &str) -> Result<(Device, &'static str), String> {
@@ -100,14 +148,8 @@ pub async fn require_phone(serial: &str) -> Result<(Device, &'static str), Strin
         .ok_or(
             "Connect the phone with a data cable, enable USB debugging, and allow this computer.",
         )?;
-    for package in PACKAGES {
-        let installed = run(&["-s", serial, "shell", "pm", "list", "packages", package]).await?;
-        if installed
-            .lines()
-            .any(|s| s.trim() == format!("package:{package}"))
-        {
-            return Ok((device, package));
-        }
+    if let Some(package) = find_installed_package(serial).await? {
+        return Ok((device, package));
     }
     Err("Install the VelumCode APK on this phone first.".into())
 }
@@ -117,6 +159,13 @@ fn mapping(output: &str) -> Option<&str> {
         let parts: Vec<_> = line.split_whitespace().collect();
         (parts.len() == 3 && parts[1] == SOCKET).then(|| parts[2])
     })
+}
+
+pub async fn tunnel_active(serial: &str) -> bool {
+    run(&["-s", serial, "reverse", "--list"])
+        .await
+        .ok()
+        .is_some_and(|routes| mapping(&routes) == Some(SOCKET))
 }
 
 pub async fn connect(serial: &str) -> Result<(), String> {
@@ -168,6 +217,12 @@ mod tests {
         assert_eq!(devices[0].name, "Pixel 7 Pro");
         assert!(devices[0].authorized);
         assert!(!devices[1].authorized);
+        let handshaking = "List of devices attached\n28021FDH300FV3 authorizing product:cheetah model:Pixel_7_Pro transport_id:1\n";
+        assert!(has_authorizing(handshaking));
+        let parsed = parse_devices(handshaking);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "Pixel 7 Pro");
+        assert!(!parsed[0].authorized);
     }
     #[test]
     fn only_the_owned_reverse_mapping_is_recognized() {
@@ -177,5 +232,12 @@ mod tests {
         );
         assert_eq!(mapping("UsbFfs tcp:43827 tcp:9999"), Some("tcp:9999"));
         assert_eq!(mapping("UsbFfs tcp:8080 tcp:43827"), None);
+    }
+    #[test]
+    fn error_messages_classify_adb_failures_without_leaking_stderr() {
+        assert!(error_message("adb.exe: device unauthorized.").contains("Allow"));
+        assert!(error_message("error: device offline").contains("offline"));
+        assert!(error_message("error: device 'ABC' not found").contains("disconnected"));
+        assert!(!error_message("error: secret #pair=123456").contains("123456"));
     }
 }
