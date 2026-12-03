@@ -30,7 +30,11 @@ const ContextPanel = lazy(() => import('../components/ContextPanel'));
 
 interface Device { id: string; name: string; control: boolean }
 interface Pending { name: string; code: string; expires_at: number }
+interface PendingAttachment { name: string; dataUrl: string; size: number }
 interface InstallEvent extends Event { prompt(): Promise<void>; userChoice: Promise<{ outcome: string }> }
+function YoloIcon() {
+  return <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>;
+}
 const usb = location.origin === "http://127.0.0.1:43827";
 const lan = !usb && location.protocol === "http:" && location.port === "43828";
 const tunnel = location.protocol === "https:" && location.hostname.endsWith(".trycloudflare.com");
@@ -73,6 +77,9 @@ export default function RemoteApp() {
   const [name, setName] = useState("My phone");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [permissionBusy, setPermissionBusy] = useState(false);
+  const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selected, setSelected] = useState(loadSelection);
@@ -123,7 +130,7 @@ export default function RemoteApp() {
     return () => window.removeEventListener("velum-select-session", onSelect);
   }, []);
 
-  useEffect(()=>{setCorrection(null);},[selected,device?.id]);
+  useEffect(()=>{setCorrection(null);setPendingAttachment(null);},[selected,device?.id]);
   const cache = useRef(new Map<string, Replay>());
   const scroll = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -263,14 +270,70 @@ export default function RemoteApp() {
     finally { setBusy(false); }
   };
 
-  const send = async () => {
-    const prompt = input.trim();
-    if (busy || !prompt || !current || !connected || !device?.control) return;
+  const handleFileAttachment = (file: File) => {
+    if (!file.type.startsWith("image/")) { setError("Choose a PNG, JPEG, or WebP image."); return; }
+    if (file.size > 10 * 1024 * 1024) { setError("Image is too large (max 10 MB on phone)."); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setPendingAttachment({ name: file.name || "photo.png", dataUrl: reader.result, size: file.size });
+        setError("");
+      }
+    };
+    reader.onerror = () => setError("Could not read that image.");
+    reader.readAsDataURL(file);
+  };
+
+  const toggleYolo = async () => {
+    if (!current || !connected || !device?.control || current.running || (current.queue ?? view.queue).items.length > 0 || permissionBusy || busy) return;
     const id = selected;
+    const nextYolo = !current.yolo;
+    setPermissionBusy(true); setError("");
+    try {
+      await api<{ yolo: boolean }>(`/sessions/${encodeURIComponent(id)}/permissions`, { yolo: nextYolo });
+      setSessions((list) => list.map((s) => s.id === id ? { ...s, yolo: nextYolo } : s));
+      await refreshRef.current();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setPermissionBusy(false); }
+  };
+
+  const attachGitContext = async () => {
+    if (!current || !connected || !device?.control || busy) return;
+    const id = selected;
+    setBusy(true); setError("");
+    try {
+      const state = await api<{ current: string; status: string; diff: string }>(`/sessions/${encodeURIComponent(id)}/git`);
+      const branch = state.current || "HEAD";
+      const addition = state.diff
+        ? `Here is the current git diff on branch \`${branch}\`:\n\n\`\`\`diff\n${state.diff.slice(0, 8000)}\n\`\`\`\nPlease review these changes:`
+        : `[Git: repository is clean on branch ${branch}]`;
+      const existing = drafts[id] || "";
+      const next = existing ? `${existing}\n\n${addition}` : addition;
+      if (next.length > 16000) { setError("Shorten your draft before adding Git context."); return; }
+      setDrafts((d) => ({ ...d, [id]: next }));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const send = async () => {
+    let prompt = input.trim();
+    const attachmentToSend = pendingAttachment;
+    if (busy || (!prompt && !attachmentToSend) || !current || !connected || !device?.control) return;
+    const id = selected;
+    const rawDraft = prompt;
     setBusy(true); setError(""); follow.current = true;
     try {
+      if (attachmentToSend) {
+        const saved = await api<{ path: string; relative_path: string }>(`/sessions/${encodeURIComponent(id)}/attach`, {
+          name: attachmentToSend.name,
+          data_base64: attachmentToSend.dataUrl,
+        });
+        const tag = `[Attached image: ${saved.relative_path} (file:///${saved.path.replace(/\\/g, "/")})]`;
+        prompt = prompt ? `${tag}\n\n${prompt}` : `${tag}\n\nPlease inspect and analyze this attached image.`;
+        setPendingAttachment(null);
+      }
       await api(`/sessions/${encodeURIComponent(id)}/send`, { prompt });
-      setDrafts((drafts) => ({ ...drafts, [id]: drafts[id]?.trim() === prompt ? "" : (drafts[id] ?? "") }));
+      setDrafts((drafts) => ({ ...drafts, [id]: drafts[id]?.trim() === rawDraft ? "" : (drafts[id] ?? "") }));
       await refreshRef.current();
     } catch (e) { setError(e instanceof Error ? e.message : "Connection interrupted. Reconnect and check the conversation before sending again."); }
     finally { setBusy(false); }
@@ -312,7 +375,7 @@ export default function RemoteApp() {
       <button className="phone-icon-button" aria-label="Phone settings" onClick={() => setInstallHelp((value) => !value)}><Icon name="phone" size={21} /></button>
     </header>
     <nav className="phone-tools" aria-label="Workspace tools"><button aria-label="Bot Dashboard" disabled={!current||!connected} onClick={()=>setBotsOpen("dashboard")}><Icon name="sparkles" size={17}/>Live</button><button disabled={!current||!connected} onClick={()=>setBotsOpen("profiles")}><Icon name="chat" size={17}/>Bots</button><button aria-label="Kanban" disabled={!current||!connected} onClick={()=>setBoardSession(selected)}><Icon name="board" size={17}/>Kanban</button><button aria-label="Memory" disabled={!current||!connected} onClick={()=>{setMemorySeed(undefined);setMemorySession(selected);}}><Icon name="memory" size={17}/>Memory</button>{current && <button type="button" className="phone-context" aria-label="Project context & diagnostics" title="Project context & diagnostics" disabled={!connected} onClick={e => setContext({id:current.id,snapshot:chatSnapshot(e.currentTarget.closest('.phone-app'),current.provider || 'muse',current.options || defaultOptions,current.running,'phone')})}><Icon name="settings" size={18}/><span>Context</span></button>}</nav>
-    {installHelp && <section className="phone-settings" aria-label="Phone settings"><strong>{device.name}</strong><p>{computer || "Your desktop"}</p><p>{device.control ? "View and control · standard agent permissions" : "View-only access"}</p>
+    {installHelp && <section className="phone-settings" aria-label="Phone settings"><strong>{device.name}</strong><p>{computer || "Your desktop"}</p><p>{device.control ? (current?.yolo ? "View and control · YOLO mode on" : "View and control · standard agent permissions") : "View-only access"}</p>
       <button type="button" onClick={() => setAppearanceOpen(true)}>Appearance & preferences</button>
       {install ? <button onClick={() => void install.prompt().then(() => setInstall(null))}>Add to home screen</button> : <p>Use your browser menu → Add to Home screen or Install app.</p>}
       <button onClick={() => setSignout(true)}>Disconnect this phone</button>
@@ -395,8 +458,25 @@ export default function RemoteApp() {
         await refreshRef.current();
       }} />
       {error && <div className="phone-error" role="alert">{error}<button aria-label="Dismiss error" onClick={() => setError("")}><Icon name="close" size={15} /></button></div>}
+      {device.control && current && <div className="phone-composer-actions" role="toolbar" aria-label="Chat actions">
+        <button type="button" className={`phone-action-btn phone-yolo-btn${current.yolo ? " on" : ""}`} aria-pressed={!!current.yolo} aria-label="YOLO mode" title={current.yolo ? "YOLO is on: turns skip approvals and sandboxing" : "Turn on YOLO: skip approvals and sandboxing"} disabled={!connected || current.running || !!(current.queue ?? view.queue).items.length || permissionBusy || busy} onClick={() => void toggleYolo()}>
+          {current.yolo ? <YoloIcon /> : <Icon name="shield" size={15} />}<span>{current.yolo ? "YOLO on" : "Standard"}</span>
+        </button>
+        <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" style={{ display: "none" }} onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileAttachment(f); e.target.value = ""; }} />
+        <button type="button" className="phone-action-btn" aria-label="Attach photo" title="Attach photo or screenshot" disabled={!connected || busy} onClick={() => fileInputRef.current?.click()}>
+          <Icon name="image" size={15} /><span>Photo</span>
+        </button>
+        <button type="button" className="phone-action-btn" aria-label="Add Git context" title="Add current Git diff or status to draft" disabled={!connected || busy} onClick={() => void attachGitContext()}>
+          <Icon name="branch" size={15} /><span>Git</span>
+        </button>
+      </div>}
+      {pendingAttachment && <div className="phone-attachment-preview">
+        <img src={pendingAttachment.dataUrl} alt={pendingAttachment.name} />
+        <span>{pendingAttachment.name}</span>
+        <button type="button" aria-label="Remove attachment" onClick={() => setPendingAttachment(null)}><Icon name="close" size={14} /></button>
+      </div>}
       {device.control ? <form onSubmit={(e) => { e.preventDefault(); void send(); }}><textarea aria-label="Message your desktop agent" placeholder={current?.running ? "Write your next thought…" : "Message your desktop agent…"} value={input} maxLength={16_000} rows={2} disabled={!selected || !draftsReady} onChange={(e) => setDrafts((drafts) => ({ ...drafts, [selected]: e.target.value }))} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
-        {current?.running && <button type="button" className="phone-stop" disabled={busy || !connected} onClick={() => void stop()} aria-label="Stop task"><span />Stop</button>}<button className="phone-send" aria-label={current?.running || (current?.queue ?? view.queue).items.length ? 'Queue message' : 'Send message'} disabled={busy || !connected || !input.trim() || !selected}><Icon name="arrow" size={21} /></button>
+        {current?.running && <button type="button" className="phone-stop" disabled={busy || !connected} onClick={() => void stop()} aria-label="Stop task"><span />Stop</button>}<button className="phone-send" aria-label={current?.running || (current?.queue ?? view.queue).items.length ? 'Queue message' : 'Send message'} disabled={busy || !connected || (!input.trim() && !pendingAttachment) || !selected}><Icon name="arrow" size={21} /></button>
       </form> : <p className="phone-view-only"><Icon name="shield" size={15} />View-only access</p>}
       <span className="phone-composer-note">{current?.workspace.split(/[\\/]/).filter(Boolean).pop() || "Velum Code"} · runs on your desktop</span>
     </footer>

@@ -326,6 +326,20 @@ async function boot(page: Page, paired = true, control = true, provider = "muse"
       if (!remote.control || remote.sessions[0].running) return answer({ error: "Cannot change options now." }, 403);
       remote.sessions[0].options = body; return answer({ ok: true });
     }
+    if (url.pathname.endsWith("/permissions")) {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control || remote.sessions[0].running) return answer({ error: "Cannot change permissions now." }, 403);
+      (remote.sessions[0] as any).yolo = !!body.yolo;
+      return answer({ yolo: !!body.yolo, new_session: true, checks_invalidated: true });
+    }
+    if (url.pathname.endsWith("/git")) {
+      return answer({ root: "C:\\project", current: "main", status: "M src/app.ts", diff: "+console.log('hi');" });
+    }
+    if (url.pathname.endsWith("/attach")) {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      return answer({ name: body.name, path: "C:\\project\\.attachments\\pic.png", relative_path: ".attachments/pic.png", size_bytes: 4, mime_type: "image/png" });
+    }
     if (url.pathname.endsWith("/send")) {
       expect(request.headers()["x-muse-request"]).toBe("1");
       if (remote.failSend) return answer({ error: "Desktop could not start the task." }, 409);
@@ -758,4 +772,19 @@ test("phone survives disconnects, follows desktop output and keeps control disab
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(page.getByText("Desktop result", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+});
+
+test("phone chat toolbar exposes YOLO toggle, Git context, and photo attachment controls", async ({ page }) => {
+  await boot(page);
+  const yoloBtn = page.getByRole("button", { name: "YOLO mode" });
+  await expect(yoloBtn).toBeVisible();
+  await expect(yoloBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(yoloBtn).toContainText("Standard");
+  await yoloBtn.click();
+  await expect(yoloBtn).toHaveAttribute("aria-pressed", "true");
+  await expect(yoloBtn).toContainText("YOLO on");
+  await expect(page.getByRole("button", { name: "Attach photo" })).toBeVisible();
+  await page.getByRole("button", { name: "Add Git context" }).click();
+  await expect(page.getByLabel("Message your desktop agent")).toContainText("branch `main`");
+  await expect(page.getByLabel("Message your desktop agent")).toContainText("+console.log('hi');");
 });

@@ -56,8 +56,6 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -121,6 +119,7 @@ public final class MainActivity extends AppCompatActivity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable connectionTimeout = () -> showOffline(R.string.offline_description);
     private final Runnable usbRetry = this::probeUsbAndReconnect;
+    private final Runnable networkHealthCheck = this::probeActiveHealthAndFailover;
     private final ActivityResultLauncher<ScanOptions> scanner = registerForActivityResult(new ScanContract(), result -> {
         if (result.getContents() != null) acceptAddress(result.getContents());
         else if (result.getOriginalIntent() != null
@@ -426,8 +425,8 @@ public final class MainActivity extends AppCompatActivity {
         Runnable load = () -> {
             desktop = address;
             connectionUrl = address.navigationUrl();
-            // Persist only the origin. The one-use QR invitation stays in memory.
-            preferences.edit().putString("origin", address.origin).apply();
+            // Persist only the origin (and its transport failover slot). The one-use QR invitation stays in memory.
+            TransportFailover.remember(preferences, address);
             findViewById(R.id.connection_bar).setVisibility(View.VISIBLE);
             ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(address));
             loadConnection();
@@ -467,6 +466,9 @@ public final class MainActivity extends AppCompatActivity {
                 @Override public void onAvailable(Network network) {
                     handler.post(() -> onNetworkChanged());
                 }
+                @Override public void onLost(Network network) {
+                    handler.post(() -> onNetworkChanged());
+                }
                 @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
                     handler.post(() -> onNetworkChanged());
                 }
@@ -478,8 +480,13 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void onNetworkChanged() {
-        if (resumed && loadFailed && desktop != null && !desktop.usb && !isFinishing() && !isDestroyed()) {
+        if (!resumed || desktop == null || isFinishing() || isDestroyed()) return;
+        if (loadFailed) {
             scheduleUsbRetry(300);
+        } else if (TransportFailover.isEnabled(preferences)
+                && !"robolectric".equalsIgnoreCase(Build.FINGERPRINT)) {
+            handler.removeCallbacks(networkHealthCheck);
+            handler.postDelayed(networkHealthCheck, 700);
         }
     }
 
@@ -494,31 +501,70 @@ public final class MainActivity extends AppCompatActivity {
         DesktopAddress target = desktop;
         if (!resumed || !loadFailed || target == null || isFinishing() || isDestroyed() || usbProbeRunning) return;
         usbProbeRunning = true;
-        final String host = target.usb ? "127.0.0.1" : target.hostname;
-        final int port = target.usb ? DesktopAddress.USB_PORT
-                : target.lan ? DesktopAddress.LAN_PORT
-                : target.tunnel ? 443
-                : 8443;
-        final int timeoutMs = (target.usb || target.lan) ? 800 : 2000;
+        final boolean allowFailover = TransportFailover.isEnabled(preferences);
         try {
             usbProbeExecutor.execute(() -> {
-                boolean reachable = false;
-                try (Socket socket = new Socket()) {
-                    socket.connect(new InetSocketAddress(host, port), timeoutMs);
-                    reachable = true;
-                } catch (IOException ignored) { } finally {
+                DesktopAddress best = null;
+                try {
+                    best = TransportFailover.findBestForOffline(
+                            preferences, target, allowFailover, TransportFailover.LIVE_PROBE);
+                } finally {
                     usbProbeRunning = false;
                 }
-                final boolean ready = reachable;
+                final DesktopAddress chosen = best;
                 handler.post(() -> {
                     if (!resumed || !loadFailed || desktop == null || !desktop.origin.equals(target.origin) || isFinishing() || isDestroyed()) return;
-                    if (ready) loadConnection();
-                    else scheduleUsbRetry(2500);
+                    if (chosen == null) {
+                        scheduleUsbRetry(2500);
+                    } else if (chosen.origin.equals(target.origin)) {
+                        loadConnection();
+                    } else {
+                        switchToFailover(chosen);
+                    }
                 });
             });
         } catch (RuntimeException ignored) {
             usbProbeRunning = false;
         }
+    }
+
+    private void probeActiveHealthAndFailover() {
+        DesktopAddress target = desktop;
+        if (!resumed || loadFailed || target == null || isFinishing() || isDestroyed()
+                || usbProbeRunning || !TransportFailover.isEnabled(preferences)) return;
+        usbProbeRunning = true;
+        try {
+            usbProbeExecutor.execute(() -> {
+                DesktopAddress failover = null;
+                try {
+                    failover = TransportFailover.findFailoverOnNetworkChange(
+                            preferences, target, true, TransportFailover.LIVE_PROBE);
+                } finally {
+                    usbProbeRunning = false;
+                }
+                final DesktopAddress chosen = failover;
+                handler.post(() -> {
+                    if (!resumed || loadFailed || chosen == null || desktop == null
+                            || !desktop.origin.equals(target.origin) || isFinishing() || isDestroyed()) return;
+                    switchToFailover(chosen);
+                });
+            });
+        } catch (RuntimeException ignored) {
+            usbProbeRunning = false;
+        }
+    }
+
+    void switchToFailover(DesktopAddress next) {
+        if (next == null || isFinishing() || isDestroyed()) return;
+        cancelPicture();
+        desktop = next;
+        connectionUrl = next.origin + "/";
+        TransportFailover.remember(preferences, next);
+        findViewById(R.id.connection_bar).setVisibility(View.VISIBLE);
+        ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(next));
+        Toast.makeText(this, getString(R.string.failover_switched_toast, connectionLabel(next)), Toast.LENGTH_SHORT).show();
+        loadConnection();
+        syncNotificationWatcher(false);
     }
 
     private void showOffline(int message) {
@@ -575,6 +621,14 @@ public final class MainActivity extends AppCompatActivity {
         menu.getMenu().add(R.string.paste_link).setOnMenuItemClickListener(item -> { enterAddress(); return true; });
         menu.getMenu().add(R.string.usb_title).setOnMenuItemClickListener(item -> { connectUsb(); return true; });
         menu.getMenu().add(R.string.open_tailscale).setOnMenuItemClickListener(item -> { openTailscale(); return true; });
+        java.util.List<DesktopAddress> savedRoutes = TransportFailover.savedEndpoints(preferences, desktop);
+        if (savedRoutes.size() > 1) {
+            menu.getMenu().add(getString(R.string.saved_routes_menu, savedRoutes.size()))
+                    .setOnMenuItemClickListener(item -> { showSavedRoutesDialog(savedRoutes); return true; });
+        }
+        boolean failoverOn = TransportFailover.isEnabled(preferences);
+        menu.getMenu().add(failoverOn ? R.string.failover_menu_on : R.string.failover_menu_off)
+                .setOnMenuItemClickListener(item -> { toggleFailover(); return true; });
         boolean alertsActive = isAlertsEnabled() && BotNotificationService.hasNotificationPermission(this);
         menu.getMenu().add(alertsActive ? R.string.alerts_menu_on : R.string.alerts_menu_off)
                 .setOnMenuItemClickListener(item -> { toggleAlerts(); return true; });
@@ -587,6 +641,35 @@ public final class MainActivity extends AppCompatActivity {
         menu.show();
     }
 
+    private void showSavedRoutesDialog(java.util.List<DesktopAddress> routes) {
+        String[] labels = new String[routes.size()];
+        for (int i = 0; i < routes.size(); i++) {
+            DesktopAddress route = routes.get(i);
+            String label = connectionLabel(route);
+            labels[i] = (desktop != null && desktop.origin.equals(route.origin))
+                    ? getString(R.string.saved_route_active, label)
+                    : label;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.saved_routes_title)
+                .setItems(labels, (dialog, which) -> {
+                    DesktopAddress chosen = routes.get(which);
+                    if (desktop == null || !desktop.origin.equals(chosen.origin)) {
+                        connect(chosen);
+                    } else {
+                        loadConnection();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+    }
+
+    private void toggleFailover() {
+        boolean next = !TransportFailover.isEnabled(preferences);
+        TransportFailover.setEnabled(preferences, next);
+        Toast.makeText(this, next ? R.string.failover_enabled_toast : R.string.failover_disabled_toast, Toast.LENGTH_SHORT).show();
+    }
+
     private void forgetDesktop() {
         cancelPicture();
         pendingSessionId = null;
@@ -594,6 +677,7 @@ public final class MainActivity extends AppCompatActivity {
         BotNotificationService.clearAllNotifications(this);
         handler.removeCallbacks(connectionTimeout);
         handler.removeCallbacks(usbRetry);
+        handler.removeCallbacks(networkHealthCheck);
         web.stopLoading();
         web.loadUrl("about:blank");
         web.clearHistory();
@@ -634,6 +718,7 @@ public final class MainActivity extends AppCompatActivity {
         resumed = false;
         BotNotificationService.setAppForeground(this, false);
         handler.removeCallbacks(usbRetry);
+        handler.removeCallbacks(networkHealthCheck);
         if (web != null) web.onPause();
         super.onPause();
     }

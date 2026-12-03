@@ -5,9 +5,9 @@ import { mergeUsage, type UsageSnapshot } from "../usage";
 import type { ProviderProgress } from '../providerProgress';
 import { emptyQueue, type MessageQueue } from '../messageQueue';
 import { recoverableRequest, type RecoverableRequest } from '../conversationUX';
-export interface Session { queue?: MessageQueue; bot?: import('../bots').BotIdentity|null;options?: RunOptions; provider?: Provider; id: string; title: string; workspace: string; running: boolean; status: string; revision: number }
+export interface Session { queue?: MessageQueue; bot?: import('../bots').BotIdentity|null;options?: RunOptions; provider?: Provider; id: string; title: string; workspace: string; running: boolean; yolo?: boolean; status: string; revision: number }
 export interface Replay { session: Session; events: Entry[]; truncated: boolean; interactions?: import('../interactions').InteractionSnapshot }
-export interface Block { id: number; kind: "user" | "assistant" | "tool" | "notice" | "approval"; text: string; name?: string; task?: string; status?: string; recovery?: RecoverableRequest }
+export interface Block { id: number; kind: "user" | "assistant" | "tool" | "notice" | "approval"; text: string; name?: string | undefined; task?: string | undefined; status?: string | undefined; recovery?: RecoverableRequest | undefined }
 
 export function transcript(entries: Entry[]) {
   const blocks: Block[] = [];

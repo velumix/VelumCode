@@ -49,7 +49,7 @@ impl Snapshot {
             validate_prompt(&item.prompt)?;
             uuid::Uuid::parse_str(&item.id)
                 .map_err(|_| "Saved queue has an invalid message ID.")?;
-            if !ids.insert(&item.id) || (item.remote && item.yolo) {
+            if !ids.insert(&item.id) {
                 return Err("Saved queue contains an invalid message.".into());
             }
         }
@@ -73,7 +73,7 @@ impl Snapshot {
         self.items.push(Message {
             id: id.clone(),
             prompt,
-            yolo: yolo && !remote,
+            yolo,
             remote,
         });
         Ok(id)
@@ -142,7 +142,8 @@ mod tests {
         let first = queue.push("One".into(), true, false).unwrap();
         let second = queue.push("Two".into(), true, true).unwrap();
         assert!(queue.items[0].yolo);
-        assert!(!queue.items[1].yolo);
+        assert!(queue.items[1].yolo);
+        assert!(queue.items[1].remote);
         queue
             .apply(Request::Edit {
                 message_id: second.clone(),

@@ -66,6 +66,15 @@ body { background: var(--phone-bg); }
 .phone-stop { display: flex; gap: 6px; align-items: center; justify-content: center; height: 44px; padding: 0 12px; background: var(--danger-bg); color: var(--danger); border: 1px solid var(--danger-border); border-radius: 11px; font-size: calc(12px * var(--ui-scale)); }
 .phone-stop span { width: 9px; height: 9px; background: currentColor; border-radius: 2px; }
 .phone-stop:disabled { opacity: .5; }
+.phone-composer-actions { display: flex; align-items: center; gap: 6px; padding: 6px 0 8px; overflow-x: auto; scrollbar-width: none; }
+.phone-composer-actions::-webkit-scrollbar { display: none; }
+.phone-action-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 11px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--accent-dim); color: var(--text); font: inherit; font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+.phone-action-btn:disabled { opacity: .45; cursor: default; }
+.phone-yolo-btn.on { border-color: var(--warning-border); background: var(--warning-bg); color: var(--warning, #f59e0b); }
+.phone-attachment-preview { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin-bottom: 6px; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--phone-panel); font-size: calc(11.5px * var(--ui-scale)); }
+.phone-attachment-preview img { width: 32px; height: 32px; object-fit: cover; border-radius: 6px; flex-shrink: 0; }
+.phone-attachment-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.phone-attachment-preview button { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
 .phone-composer-note { display: block; text-align: center; font-size: calc(10px * var(--ui-scale)); margin-top: 8px; color: var(--muted); }
 .phone-error { font-size: calc(12px * var(--ui-scale)); line-height: 1.6; border: 1px solid var(--danger-border); background: var(--danger-bg); color: var(--danger); border-radius: 9px; padding: 12px; margin-bottom: 12px; overflow-wrap: anywhere; }
 .phone-error button { float: right; color: inherit; background: transparent; border: 0; }
@@ -108,14 +117,17 @@ body { background: var(--phone-bg); }
   .phone-header { padding: 0 15px; }
   .phone-header h1, .phone-session-select .phone-eyebrow { display: none; }
   .phone-header > svg { width: 24px; height: 24px; }
+  .phone-tools button { min-height: 36px; }
   .phone-session-select { padding: 4px 15px; }
-  .phone-app .phone-session-select { min-height: 44px; }
+  .phone-app .phone-session-select { min-height: 40px; }
   .phone-app .phone-models { padding-block: 0; }
-  .phone-transcript { padding-top: 12px; padding-bottom: 12px; }
-  .phone-composer > form textarea { height: 44px; }
-  .phone-composer > form { padding: 5px; }
+  .phone-transcript { padding-top: 10px; padding-bottom: 10px; }
+  .phone-composer > form textarea { height: 40px; padding: 4px 7px; }
+  .phone-composer > form { padding: 4px; }
+  .phone-composer-actions { padding: 0 0 3px; gap: 4px; }
+  .phone-action-btn { min-height: 26px; padding: 0 8px; font-size: calc(10.5px * var(--ui-scale)); }
   .phone-app .phone-composer-note { display: none; }
-  .phone-app .usage-summary { font-size: calc(10px * var(--ui-scale)); }
+  .phone-app .usage-summary { min-height: 32px; font-size: calc(10px * var(--ui-scale)); }
   .phone-latest { bottom: 130px; }
 }
 @media (max-height: 380px) and (min-width: 600px) {
@@ -134,7 +146,7 @@ body { background: var(--phone-bg); }
 @media (max-height: 220px) {
   .phone-app { display: flex; }
   .phone-app .phone-header, .phone-app .phone-tools, .phone-app .phone-conversations,
-  .phone-app .phone-assistant-controls, .phone-app .usage-strip, .phone-app .phone-latest { display: none; }
+  .phone-app .phone-assistant-controls, .phone-app .usage-strip, .phone-app .phone-latest, .phone-app .phone-composer-actions { display: none; }
   .phone-transcript { padding: 0 15px; }
   .phone-composer { padding: 3px 12px; overflow: auto; }
   .phone-composer > form { padding: 4px; }

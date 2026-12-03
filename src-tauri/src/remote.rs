@@ -1150,6 +1150,12 @@ fn router(state: WebState) -> Router {
         .route("/api/sessions/{id}/queue", post(queue))
         .route("/api/sessions/{id}/stop", post(stop))
         .route("/api/sessions/{id}/options", post(configure))
+        .route("/api/sessions/{id}/permissions", post(set_permissions))
+        .route(
+            "/api/sessions/{id}/attach",
+            post(attach).layer(DefaultBodyLimit::max(14 * 1024 * 1024)),
+        )
+        .route("/api/sessions/{id}/git", get(git_context))
         .route("/api/sessions/{id}/memory", post(memory_request))
         .route("/api/sessions/{id}/kanban", post(kanban_request))
         .route("/api/bots", post(bots_request))
@@ -1420,13 +1426,14 @@ async fn send(
         return Err(bad("Enter a message of up to 16,000 characters."));
     }
     let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let yolo = runner::session_yolo(&app, &id);
     let result = tauri::async_runtime::spawn_blocking(move || {
         runner::agent_send(
             app.clone(),
             app.state::<runner::AgentState>(),
             id,
             body.prompt,
-            false,
+            yolo,
             Some(true),
         )
     })
@@ -1498,6 +1505,96 @@ async fn configure(
     )
     .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
     Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PermissionsRequest {
+    yolo: bool,
+}
+async fn set_permissions(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<PermissionsRequest>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let result = runner::agent_set_permissions(
+        app.clone(),
+        app.state::<runner::AgentState>(),
+        id,
+        body.yolo,
+    )
+    .map_err(|e| ApiError(StatusCode::CONFLICT, e))?;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachRequest {
+    name: String,
+    data_base64: String,
+}
+async fn attach(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<AttachRequest>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    if body.name.trim().is_empty() || body.name.len() > 200 {
+        return Err(bad("Choose a valid image filename."));
+    }
+    let valid_prefix = body.data_base64.starts_with("data:image/png;base64,")
+        || body.data_base64.starts_with("data:image/jpeg;base64,")
+        || body.data_base64.starts_with("data:image/webp;base64,")
+        || body.data_base64.starts_with("data:image/gif;base64,");
+    if !valid_prefix {
+        return Err(bad("Only PNG, JPEG, WebP, or GIF images can be attached."));
+    }
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let workspace = session_workspace(&app, &id)?;
+    let name = body.name;
+    let data_base64 = body.data_base64;
+    let info = tauri::async_runtime::spawn_blocking(move || {
+        runner::agent_save_attachment(Some(workspace), name, data_base64)
+    })
+    .await
+    .map_err(|e| bad(e.to_string()))?
+    .map_err(bad)?;
+    Ok(Json(json!(info)))
+}
+
+async fn git_context(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let workspace = session_workspace(&app, &id)?;
+    let git = crate::app_context::git_state(workspace.clone())
+        .await
+        .map_err(bad)?;
+    let root = git.get("root").and_then(|v| v.as_str()).unwrap_or("");
+    let current = git.get("current").and_then(|v| v.as_str()).unwrap_or("");
+    let status = git.get("status").and_then(|v| v.as_str()).unwrap_or("");
+    if root.is_empty() && current.is_empty() && status.is_empty() {
+        return Err(bad("No Git repository in this project."));
+    }
+    let branch = if current.is_empty() { "HEAD" } else { current };
+    let diff = crate::app_context::git_file_diff(workspace, branch.to_string(), String::new())
+        .await
+        .ok()
+        .and_then(|v| v.get("diff").and_then(|d| d.as_str()).map(str::to_owned))
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "root": root,
+        "current": branch,
+        "status": status,
+        "diff": diff,
+    })))
 }
 
 async fn diagnostics(
@@ -1989,7 +2086,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            router(state)
+            router(state.clone())
                 .oneshot(request(
                     "/api/sessions/one/send",
                     Some(&token),
@@ -1999,6 +2096,42 @@ mod tests {
                 .unwrap()
                 .status(),
             StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request(
+                    "/api/sessions/one/permissions",
+                    Some(&token),
+                    Some(json!({"yolo":true}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request(
+                    "/api/sessions/one/permissions",
+                    Some(&token),
+                    Some(json!({"yolo":true,"extra":1}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            router(state)
+                .oneshot(request(
+                    "/api/sessions/one/attach",
+                    Some(&token),
+                    Some(json!({"name":"pic.png","data_base64":"data:image/png;base64,AA=="}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
         );
     }
     #[tokio::test]

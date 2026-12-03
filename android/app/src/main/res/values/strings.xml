@@ -82,4 +82,12 @@
     <string name="alerts_enabled_toast">Bot alerts enabled.</string>
     <string name="alerts_disabled_toast">Bot alerts turned off.</string>
     <string name="alerts_denied_toast">Allow notifications in Android settings to receive bot alerts.</string>
+    <string name="failover_menu_on">Auto-failover: On</string>
+    <string name="failover_menu_off">Auto-failover: Off</string>
+    <string name="failover_enabled_toast">Auto-failover enabled (USB → Wi-Fi → Tailscale → Anywhere).</string>
+    <string name="failover_disabled_toast">Auto-failover turned off.</string>
+    <string name="failover_switched_toast">Switched to %1$s</string>
+    <string name="saved_routes_menu">Saved connections (%1$d)</string>
+    <string name="saved_routes_title">Switch connection</string>
+    <string name="saved_route_active">%1$s (active)</string>
 </resources>

@@ -295,4 +295,19 @@ public class MainActivityTest {
             activity.finish();
         }
     }
+    @Test public void switchToFailoverUpdatesActiveOriginWhileKeepingPriorRoutesSaved() {
+        String lanOrigin = "http://10.0.0.160:43828";
+        String tsOrigin = "https://desktop.tail123.ts.net:8443";
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            activity.acceptAddress(lanOrigin);
+            activity.switchToFailover(DesktopAddress.parse(tsOrigin));
+            WebView web = activity.findViewById(R.id.web);
+            assertEquals(tsOrigin + "/", shadowOf(web).getLastLoadedUrl());
+            assertEquals(tsOrigin, activity.getSharedPreferences("desktop", 0).getString("origin", null));
+            assertEquals(2, TransportFailover.savedEndpoints(activity.getSharedPreferences("desktop", 0), null).size());
+            controller.pause();
+            activity.finish();
+        }
+    }
 }

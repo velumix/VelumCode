@@ -1758,6 +1758,8 @@ pub fn agent_new(
     history.bind_bot(&id, bot_id);
     if let Some(mode) = restored_mode {
         history.permission_mode(&id, mode);
+        app.state::<crate::session_log::SessionLog>()
+            .set_yolo(&id, mode);
     }
     if let Some(profile) = &bot {
         emit(
@@ -1939,7 +1941,21 @@ fn change_permissions(app: &AppHandle, id: &str, session: &AgentSession, yolo: b
         "agent-permissions",
         serde_json::json!({"tab_id":session.tab_id,"yolo":yolo}),
     );
+    app.state::<crate::session_log::SessionLog>()
+        .set_yolo(id, yolo);
+    crate::remote::changed(app);
     changed
+}
+
+pub fn session_yolo(app: &AppHandle, id: &str) -> bool {
+    let state = app.state::<AgentState>();
+    let Ok(sessions) = state.sessions.lock() else {
+        return false;
+    };
+    sessions
+        .get(id)
+        .map(|s| s.access.lock().unwrap().requested)
+        .unwrap_or(false)
 }
 
 #[tauri::command]

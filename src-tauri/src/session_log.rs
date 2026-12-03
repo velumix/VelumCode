@@ -26,6 +26,8 @@ pub struct Summary {
     pub title: String,
     pub workspace: String,
     pub running: bool,
+    #[serde(default)]
+    pub yolo: bool,
     pub status: String,
     pub revision: u64,
 }
@@ -74,6 +76,7 @@ impl SessionLog {
                     title: "New conversation".into(),
                     workspace,
                     running: false,
+                    yolo: false,
                     status: "idle".into(),
                     revision: 0,
                 },
@@ -91,6 +94,15 @@ impl SessionLog {
     pub fn configure(&self, id: &str, options: crate::provider_models::RunOptions) {
         if let Some(log) = self.0.lock().unwrap().get_mut(id) {
             log.summary.options = options;
+        }
+    }
+
+    pub fn set_yolo(&self, id: &str, yolo: bool) {
+        if let Some(log) = self.0.lock().unwrap().get_mut(id) {
+            if log.summary.yolo != yolo {
+                log.summary.yolo = yolo;
+                log.summary.revision += 1;
+            }
         }
     }
 

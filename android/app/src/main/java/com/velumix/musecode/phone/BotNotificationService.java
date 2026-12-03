@@ -295,6 +295,10 @@ public final class BotNotificationService extends Service {
             }
             String cookie = readCookie(address);
             if (cookie == null || cookie.isEmpty()) {
+                if (tryFailover(address)) {
+                    backoffMs = 3_000L;
+                    continue;
+                }
                 updateOngoingText(getString(R.string.notif_watcher_waiting_pair));
                 sleepInterruptibly(5_000L);
                 continue;
@@ -308,6 +312,10 @@ public final class BotNotificationService extends Service {
                     return;
                 }
                 if (meCode != HttpURLConnection.HTTP_OK) {
+                    if (tryFailover(address)) {
+                        backoffMs = 3_000L;
+                        continue;
+                    }
                     updateOngoingText(getString(R.string.notif_watcher_reconnecting));
                     sleepInterruptibly(backoffMs);
                     backoffMs = Math.min(20_000L, backoffMs * 2);
@@ -330,6 +338,10 @@ public final class BotNotificationService extends Service {
                 }
             } catch (IOException e) {
                 if (!running.get()) return;
+                if (tryFailover(address)) {
+                    backoffMs = 3_000L;
+                    continue;
+                }
                 updateOngoingText(getString(R.string.notif_watcher_reconnecting));
                 sleepInterruptibly(backoffMs);
                 backoffMs = Math.min(20_000L, backoffMs * 2);
@@ -337,6 +349,18 @@ public final class BotNotificationService extends Service {
                 sleepInterruptibly(5_000L);
             }
         }
+    }
+
+    private boolean tryFailover(DesktopAddress failed) {
+        android.content.SharedPreferences prefs = getSharedPreferences("desktop", MODE_PRIVATE);
+        DesktopAddress alternate = TransportFailover.findBackgroundFailover(prefs, failed, TransportFailover.LIVE_PROBE);
+        if (alternate == null || alternate.origin.equals(failed.origin)) {
+            return false;
+        }
+        currentAddress = alternate;
+        TransportFailover.remember(prefs, alternate);
+        deviceControl = false;
+        return true;
     }
 
     private int refreshDeviceControl(DesktopAddress address, String cookie) throws IOException {
@@ -573,6 +597,10 @@ public final class BotNotificationService extends Service {
             if (cm == null) return;
             ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
                 @Override public void onAvailable(Network network) {
+                    wakeWorker();
+                }
+                @Override public void onLost(Network network) {
+                    closeActiveStream();
                     wakeWorker();
                 }
             };

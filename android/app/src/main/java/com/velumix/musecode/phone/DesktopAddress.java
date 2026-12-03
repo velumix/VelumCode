@@ -8,6 +8,13 @@ import java.util.regex.Pattern;
 
 /** Only private Tailscale HTTPS, built-in Anywhere HTTPS tunnel, private RFC1918 LAN port 43828, or USB loopback port 43827. */
 final class DesktopAddress {
+    enum Transport {
+        USB,
+        LAN,
+        TAILSCALE,
+        TUNNEL
+    }
+
     static final String USB_ORIGIN = "http://127.0.0.1:43827";
     static final int USB_PORT = 43827;
     static final int LAN_PORT = 43828;
@@ -93,5 +100,26 @@ final class DesktopAddress {
         // A new fragment alone is a same-document navigation. The phone UI reads
         // invitations on mount, so each scan must create a fresh document.
         return fragment < 0 ? url : origin + "/?connect=" + UUID.randomUUID() + url.substring(fragment);
+    }
+
+    Transport transport() {
+        if (usb) return Transport.USB;
+        if (lan) return Transport.LAN;
+        if (tunnel) return Transport.TUNNEL;
+        return Transport.TAILSCALE;
+    }
+
+    int port() {
+        if (usb) return USB_PORT;
+        if (lan) return LAN_PORT;
+        if (tunnel) return 443;
+        return 8443;
+    }
+
+    int probeTimeoutMs() {
+        if (usb) return 500;
+        if (lan) return 800;
+        if (tunnel) return 2500;
+        return 2000;
     }
 }
