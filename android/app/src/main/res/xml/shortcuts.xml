@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="live_bots"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_live"
+        android:shortcutShortLabel="@string/shortcut_live_short"
+        android:shortcutLongLabel="@string/shortcut_live_long">
+        <intent
+            android:action="com.velumix.musecode.phone.SHORTCUT_LIVE"
+            android:targetPackage="com.velumix.musecode.phone"
+            android:targetClass="com.velumix.musecode.phone.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="kanban"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_kanban"
+        android:shortcutShortLabel="@string/shortcut_kanban_short"
+        android:shortcutLongLabel="@string/shortcut_kanban_long">
+        <intent
+            android:action="com.velumix.musecode.phone.SHORTCUT_KANBAN"
+            android:targetPackage="com.velumix.musecode.phone"
+            android:targetClass="com.velumix.musecode.phone.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="scan_qr"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_qr"
+        android:shortcutShortLabel="@string/shortcut_qr_short"
+        android:shortcutLongLabel="@string/shortcut_qr_long">
+        <intent
+            android:action="com.velumix.musecode.phone.SHORTCUT_SCAN_QR"
+            android:targetPackage="com.velumix.musecode.phone"
+            android:targetClass="com.velumix.musecode.phone.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="connect_usb"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_usb"
+        android:shortcutShortLabel="@string/shortcut_usb_short"
+        android:shortcutLongLabel="@string/shortcut_usb_long">
+        <intent
+            android:action="com.velumix.musecode.phone.SHORTCUT_USB"
+            android:targetPackage="com.velumix.musecode.phone"
+            android:targetClass="com.velumix.musecode.phone.MainActivity" />
+    </shortcut>
+</shortcuts>

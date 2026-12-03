@@ -83,6 +83,8 @@ export default function RemoteApp() {
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState<Session[]>([]);
   const [selected, setSelected] = useState(loadSelection);
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
   const [replay, setReplay] = useState<Replay | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [draftsReady, setDraftsReady] = useState(false);
@@ -126,8 +128,47 @@ export default function RemoteApp() {
       setError("");
       void refreshRef.current();
     };
+    const onOpenPanel = (event: Event) => {
+      const panel = (event as CustomEvent<unknown>).detail;
+      if (panel !== "live" && panel !== "kanban") return;
+      const target = selectedRef.current;
+      if (!target) return;
+      event.preventDefault();
+      setListOpen(false); setMemorySession(""); setInstallHelp(false);
+      if (panel === "live") { setBoardSession(""); setBotsOpen("dashboard"); }
+      else { setBotsOpen(""); setBoardSession(target); }
+    };
+    const onShareDraft = (event: Event) => {
+      const detail = (event as CustomEvent<Record<string, unknown> | null>).detail;
+      const target = selectedRef.current;
+      if (!detail || typeof detail !== "object" || !target) return;
+      const text = typeof detail.text === "string" ? detail.text.trim() : "";
+      const imageDataUrl = typeof detail.imageDataUrl === "string" && detail.imageDataUrl.startsWith("data:image/") ? detail.imageDataUrl : "";
+      if (!text && !imageDataUrl) return;
+      event.preventDefault();
+      if (text) {
+        setDrafts((prev) => {
+          const existing = prev[target] || "";
+          const combined = existing ? `${existing}\n${text}` : text;
+          return { ...prev, [target]: combined.slice(0, 16_000) };
+        });
+      }
+      if (imageDataUrl) {
+        const imageName = typeof detail.imageName === "string" && detail.imageName ? detail.imageName : "photo.jpg";
+        const imageSize = typeof detail.imageSize === "number" && Number.isFinite(detail.imageSize) ? detail.imageSize : 0;
+        setPendingAttachment({ name: imageName, dataUrl: imageDataUrl, size: imageSize });
+      }
+      setListOpen(false); setBotsOpen(""); setBoardSession(""); setMemorySession(""); setInstallHelp(false);
+      setError("");
+    };
     window.addEventListener("velum-select-session", onSelect);
-    return () => window.removeEventListener("velum-select-session", onSelect);
+    window.addEventListener("velum-open-panel", onOpenPanel);
+    window.addEventListener("velum-share-draft", onShareDraft);
+    return () => {
+      window.removeEventListener("velum-select-session", onSelect);
+      window.removeEventListener("velum-open-panel", onOpenPanel);
+      window.removeEventListener("velum-share-draft", onShareDraft);
+    };
   }, []);
 
   useEffect(()=>{setCorrection(null);setPendingAttachment(null);},[selected,device?.id]);

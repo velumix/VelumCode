@@ -310,4 +310,39 @@ public class MainActivityTest {
             activity.finish();
         }
     }
+    @Test public void shareSheetTextInjectsIntoDraftAndClearsIntentExtras() {
+        String tsOrigin = "https://desktop.tail123.ts.net:8443";
+        android.content.Intent intent = new android.content.Intent(android.content.Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, "Check https://example.com/bug");
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            MainActivity activity = controller.get();
+            assertFalse(activity.getIntent().hasExtra(android.content.Intent.EXTRA_TEXT));
+            activity.acceptAddress(tsOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, tsOrigin + "/");
+            String evaluated = shadowOf(web).getLastEvaluatedJavascript();
+            assertNotNull(evaluated);
+            assertTrue(evaluated.contains("velum-share-draft"));
+            assertTrue(evaluated.contains("https:\\/\\/example.com\\/bug") || evaluated.contains("https://example.com/bug"));
+            controller.pause();
+            activity.finish();
+        }
+    }
+    @Test public void launcherShortcutLiveDispatchesOpenPanelEvent() {
+        String tsOrigin = "https://desktop.tail123.ts.net:8443";
+        android.content.Intent intent = new android.content.Intent(MainActivity.SHORTCUT_LIVE);
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            MainActivity activity = controller.get();
+            activity.acceptAddress(tsOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, tsOrigin + "/");
+            String evaluated = shadowOf(web).getLastEvaluatedJavascript();
+            assertNotNull(evaluated);
+            assertTrue(evaluated.contains("velum-open-panel"));
+            assertTrue(evaluated.contains("live"));
+            controller.pause();
+            activity.finish();
+        }
+    }
 }

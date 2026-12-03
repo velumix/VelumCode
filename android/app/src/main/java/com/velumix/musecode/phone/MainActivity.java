@@ -2,6 +2,7 @@ package com.velumix.musecode.phone;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.app.KeyguardManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -15,7 +16,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognizerIntent;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
@@ -86,10 +90,57 @@ public final class MainActivity extends AppCompatActivity {
             + "if(open.tagName==='DIALOG'&&open.open){open.dispatchEvent(new Event('cancel',{cancelable:true}));}"
             + "return true;"
             + "})()";
+    static final String SHORTCUT_LIVE = "com.velumix.musecode.phone.SHORTCUT_LIVE";
+    static final String SHORTCUT_KANBAN = "com.velumix.musecode.phone.SHORTCUT_KANBAN";
+    static final String SHORTCUT_SCAN_QR = "com.velumix.musecode.phone.SHORTCUT_SCAN_QR";
+    static final String SHORTCUT_USB = "com.velumix.musecode.phone.SHORTCUT_USB";
+    static final String PREF_KEEP_SCREEN_ON = "keep_screen_on";
+    static final String PREF_APP_LOCK = "app_lock_enabled";
+    private static final long LOCK_GRACE_MS = 2L * 60L * 1000L;
+
     private volatile boolean updateBusy;
     private File pendingUpdateApk;
     private String pendingSessionId;
+    private String pendingPanel;
+    private ShareIntake.SharedPayload pendingShare;
+    private Uri pendingCameraUri;
+    private long lastPausedAtMs;
+    private long lastUnlockedAtMs;
+    private boolean unlockInFlight;
+    private boolean awaitingUnlock;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private final ActivityResultLauncher<Intent> voiceLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != RESULT_OK || result.getData() == null) return;
+                java.util.ArrayList<String> matches = result.getData()
+                        .getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (matches == null || matches.isEmpty()) return;
+                String spoken = matches.get(0);
+                if (spoken == null || spoken.trim().isEmpty()) return;
+                pendingShare = new ShareIntake.SharedPayload(spoken.trim(), null, null, 0);
+                deliverPendingShare();
+            });
+    private final ActivityResultLauncher<Uri> cameraCaptureLauncher = registerForActivityResult(
+            new ActivityResultContracts.TakePicture(), captured -> {
+                Uri uri = pendingCameraUri;
+                pendingCameraUri = null;
+                if (!Boolean.TRUE.equals(captured) || uri == null) return;
+                ingestSharedImageUri(uri, null);
+            });
+    private final ActivityResultLauncher<Intent> unlockLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                unlockInFlight = false;
+                if (result.getResultCode() == RESULT_OK) {
+                    awaitingUnlock = false;
+                    lastUnlockedAtMs = System.currentTimeMillis();
+                    if (web != null && desktop != null && !loadFailed) {
+                        web.setVisibility(View.VISIBLE);
+                    }
+                    hapticConfirm();
+                } else {
+                    moveTaskToBack(true);
+                }
+            });
     private final ActivityResultLauncher<String> notificationPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.RequestPermission(), granted -> {
                 if (granted) {
@@ -143,6 +194,7 @@ public final class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         preferences = getSharedPreferences("desktop", MODE_PRIVATE);
+        applyKeepScreenAwake();
         BotNotificationService.ensureChannels(this);
         web = findViewById(R.id.web);
         welcome = findViewById(R.id.welcome);
@@ -153,6 +205,7 @@ public final class MainActivity extends AppCompatActivity {
         findViewById(R.id.tailscale).setOnClickListener(v -> openTailscale());
         findViewById(R.id.usb).setOnClickListener(v -> connectUsb());
         findViewById(R.id.check_updates).setOnClickListener(v -> checkForAppUpdate(true));
+        findViewById(R.id.voice_button).setOnClickListener(v -> startVoiceInput());
         findViewById(R.id.connection_menu).setOnClickListener(this::showMenu);
         registerNetworkObserver();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -171,14 +224,23 @@ public final class MainActivity extends AppCompatActivity {
             }
         });
         acceptSessionIntent(getIntent());
+        acceptShareIntent(getIntent());
+        boolean launchScan = SHORTCUT_SCAN_QR.equals(getIntent().getAction());
+        boolean launchUsb = SHORTCUT_USB.equals(getIntent().getAction());
+        acceptShortcutPanel(getIntent());
         if (acceptUsbIntent(getIntent())) {
             scheduleStartupUpdateCheck();
             return;
         }
         String saved = preferences.getString("origin", null);
-        if (saved != null) {
+        if (saved != null && !launchUsb) {
             try { connect(DesktopAddress.parse(saved)); }
             catch (IllegalArgumentException e) { preferences.edit().remove("origin").apply(); }
+        }
+        if (launchScan) {
+            handler.post(this::scan);
+        } else if (launchUsb) {
+            acceptAddress(DesktopAddress.USB_ORIGIN);
         }
         scheduleStartupUpdateCheck();
     }
@@ -187,8 +249,139 @@ public final class MainActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         acceptSessionIntent(intent);
+        acceptShareIntent(intent);
+        acceptShortcutPanel(intent);
+        if (SHORTCUT_SCAN_QR.equals(intent.getAction())) {
+            scan();
+            return;
+        }
+        if (SHORTCUT_USB.equals(intent.getAction())) {
+            acceptAddress(DesktopAddress.USB_ORIGIN);
+            return;
+        }
         if (!acceptUsbIntent(intent)) {
             applyPendingSession();
+            applyPendingPanel();
+            deliverPendingShare();
+        }
+    }
+
+    private void acceptShortcutPanel(Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        if (SHORTCUT_LIVE.equals(action)) {
+            pendingPanel = "live";
+        } else if (SHORTCUT_KANBAN.equals(action)) {
+            pendingPanel = "kanban";
+        }
+    }
+
+    private void applyPendingPanel() {
+        String panel = pendingPanel;
+        if (panel == null || web == null || desktop == null
+                || web.getVisibility() != View.VISIBLE || !desktop.contains(web.getUrl())) {
+            return;
+        }
+        pendingPanel = null;
+        String js = "(function(){window.dispatchEvent(new CustomEvent('velum-open-panel',{detail:"
+                + JSONObject.quote(panel) + ",cancelable:true}));})()";
+        web.evaluateJavascript(js, null);
+    }
+
+    private void acceptShareIntent(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return;
+        String sharedText = ShareIntake.extractSharedText(intent);
+        Uri imageUri = ShareIntake.extractSharedImageUri(intent);
+        intent.removeExtra(Intent.EXTRA_TEXT);
+        intent.removeExtra(Intent.EXTRA_SUBJECT);
+        intent.removeExtra(Intent.EXTRA_STREAM);
+        if (imageUri != null) {
+            ingestSharedImageUri(imageUri, sharedText);
+        } else if (sharedText != null) {
+            pendingShare = new ShareIntake.SharedPayload(sharedText, null, null, 0);
+            deliverPendingShare();
+        }
+    }
+
+    private void ingestSharedImageUri(Uri imageUri, String companionText) {
+        updateExecutor.execute(() -> {
+            ShareIntake.SharedPayload payload = null;
+            String failure = null;
+            try {
+                payload = ShareIntake.readSharedImage(getApplicationContext(), imageUri, companionText);
+            } catch (IOException e) {
+                failure = e.getMessage();
+            }
+            final ShareIntake.SharedPayload ready = payload;
+            final String error = failure;
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (ready != null && !ready.isEmpty()) {
+                    pendingShare = ready;
+                    deliverPendingShare();
+                } else if (error != null) {
+                    Toast.makeText(this, getString(R.string.share_image_failed, error), Toast.LENGTH_LONG).show();
+                }
+            });
+        });
+    }
+
+    void deliverPendingShare() {
+        ShareIntake.SharedPayload payload = pendingShare;
+        if (payload == null || payload.isEmpty() || web == null || desktop == null
+                || web.getVisibility() != View.VISIBLE || !desktop.contains(web.getUrl())) {
+            return;
+        }
+        pendingShare = null;
+        try {
+            JSONObject detail = new JSONObject();
+            if (payload.text != null && !payload.text.isEmpty()) detail.put("text", payload.text);
+            if (payload.imageDataUrl != null && !payload.imageDataUrl.isEmpty()) {
+                detail.put("imageName", payload.imageName != null ? payload.imageName : "photo.png");
+                detail.put("imageDataUrl", payload.imageDataUrl);
+                detail.put("imageSize", payload.imageSize);
+            }
+            String js = "(function(){"
+                    + "var d=" + detail.toString() + ";"
+                    + "var ev=new CustomEvent('velum-share-draft',{detail:d,cancelable:true});"
+                    + "window.dispatchEvent(ev);"
+                    + "if(!ev.defaultPrevented&&d.text){"
+                    + "var ta=document.querySelector('.phone-composer textarea');"
+                    + "if(ta){"
+                    + "var setter=Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set;"
+                    + "var next=ta.value?(ta.value+'\\n'+d.text):d.text;"
+                    + "setter.call(ta,next.slice(0,16000));"
+                    + "ta.dispatchEvent(new Event('input',{bubbles:true}));"
+                    + "ta.focus();"
+                    + "}"
+                    + "}"
+                    + "})()";
+            web.evaluateJavascript(js, null);
+            hapticConfirm();
+            Toast.makeText(this, R.string.share_added_toast, Toast.LENGTH_SHORT).show();
+        } catch (org.json.JSONException ignored) { }
+    }
+
+    private void startVoiceInput() {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_PROMPT, getString(R.string.voice_prompt));
+        try {
+            hapticConfirm();
+            voiceLauncher.launch(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.voice_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void takePhotoForChat() {
+        try {
+            Uri uri = ShareIntake.createCameraCaptureUri(this);
+            pendingCameraUri = uri;
+            cameraCaptureLauncher.launch(uri);
+        } catch (IOException | ActivityNotFoundException | SecurityException e) {
+            pendingCameraUri = null;
+            Toast.makeText(this, R.string.camera_capture_unavailable, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -297,6 +490,8 @@ public final class MainActivity extends AppCompatActivity {
                     CookieManager.getInstance().flush();
                     ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(desktop));
                     applyPendingSession();
+                    applyPendingPanel();
+                    deliverPendingShare();
                     syncNotificationWatcher(true);
                 }
             }
@@ -562,6 +757,7 @@ public final class MainActivity extends AppCompatActivity {
         TransportFailover.remember(preferences, next);
         findViewById(R.id.connection_bar).setVisibility(View.VISIBLE);
         ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(next));
+        hapticConfirm();
         Toast.makeText(this, getString(R.string.failover_switched_toast, connectionLabel(next)), Toast.LENGTH_SHORT).show();
         loadConnection();
         syncNotificationWatcher(false);
@@ -617,6 +813,7 @@ public final class MainActivity extends AppCompatActivity {
     private void showMenu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(R.string.reload).setOnMenuItemClickListener(item -> { loadConnection(); return true; });
+        menu.getMenu().add(R.string.take_photo_menu).setOnMenuItemClickListener(item -> { takePhotoForChat(); return true; });
         menu.getMenu().add(R.string.scan_another).setOnMenuItemClickListener(item -> { scan(); return true; });
         menu.getMenu().add(R.string.paste_link).setOnMenuItemClickListener(item -> { enterAddress(); return true; });
         menu.getMenu().add(R.string.usb_title).setOnMenuItemClickListener(item -> { connectUsb(); return true; });
@@ -632,6 +829,12 @@ public final class MainActivity extends AppCompatActivity {
         boolean alertsActive = isAlertsEnabled() && BotNotificationService.hasNotificationPermission(this);
         menu.getMenu().add(alertsActive ? R.string.alerts_menu_on : R.string.alerts_menu_off)
                 .setOnMenuItemClickListener(item -> { toggleAlerts(); return true; });
+        boolean keepAwake = preferences.getBoolean(PREF_KEEP_SCREEN_ON, false);
+        menu.getMenu().add(keepAwake ? R.string.keep_awake_on : R.string.keep_awake_off)
+                .setOnMenuItemClickListener(item -> { toggleKeepScreenAwake(); return true; });
+        boolean appLock = preferences.getBoolean(PREF_APP_LOCK, false);
+        menu.getMenu().add(appLock ? R.string.app_lock_on : R.string.app_lock_off)
+                .setOnMenuItemClickListener(item -> { toggleAppLock(); return true; });
         menu.getMenu().add(R.string.check_updates).setOnMenuItemClickListener(item -> { checkForAppUpdate(true); return true; });
         menu.getMenu().add(R.string.forget).setOnMenuItemClickListener(item -> {
             new AlertDialog.Builder(this).setTitle(R.string.forget).setMessage(R.string.forget_message)
@@ -667,7 +870,74 @@ public final class MainActivity extends AppCompatActivity {
     private void toggleFailover() {
         boolean next = !TransportFailover.isEnabled(preferences);
         TransportFailover.setEnabled(preferences, next);
+        hapticConfirm();
         Toast.makeText(this, next ? R.string.failover_enabled_toast : R.string.failover_disabled_toast, Toast.LENGTH_SHORT).show();
+    }
+
+    private void applyKeepScreenAwake() {
+        boolean on = preferences != null && preferences.getBoolean(PREF_KEEP_SCREEN_ON, false);
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void toggleKeepScreenAwake() {
+        boolean next = !preferences.getBoolean(PREF_KEEP_SCREEN_ON, false);
+        preferences.edit().putBoolean(PREF_KEEP_SCREEN_ON, next).apply();
+        applyKeepScreenAwake();
+        hapticConfirm();
+        Toast.makeText(this, next ? R.string.keep_awake_on_toast : R.string.keep_awake_off_toast, Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleAppLock() {
+        boolean current = preferences.getBoolean(PREF_APP_LOCK, false);
+        if (current) {
+            preferences.edit().putBoolean(PREF_APP_LOCK, false).apply();
+            awaitingUnlock = false;
+            hapticConfirm();
+            Toast.makeText(this, R.string.app_lock_disabled_toast, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) {
+            Toast.makeText(this, R.string.app_lock_unavailable, Toast.LENGTH_LONG).show();
+            return;
+        }
+        preferences.edit().putBoolean(PREF_APP_LOCK, true).apply();
+        lastUnlockedAtMs = System.currentTimeMillis();
+        hapticConfirm();
+        Toast.makeText(this, R.string.app_lock_enabled_toast, Toast.LENGTH_SHORT).show();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void maybeRequireUnlock() {
+        if (preferences == null || !preferences.getBoolean(PREF_APP_LOCK, false) || unlockInFlight) return;
+        long now = System.currentTimeMillis();
+        boolean withinGrace = lastUnlockedAtMs > 0
+                && (lastPausedAtMs == 0 || (now - lastPausedAtMs) < LOCK_GRACE_MS);
+        if (withinGrace && !awaitingUnlock) return;
+        KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) return;
+        Intent confirm = km.createConfirmDeviceCredentialIntent(
+                getString(R.string.app_lock_title),
+                getString(R.string.app_lock_subtitle));
+        if (confirm == null) return;
+        awaitingUnlock = true;
+        unlockInFlight = true;
+        if (web != null) web.setVisibility(View.INVISIBLE);
+        try {
+            unlockLauncher.launch(confirm);
+        } catch (ActivityNotFoundException e) {
+            unlockInFlight = false;
+            awaitingUnlock = false;
+            if (web != null && !loadFailed) web.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void hapticConfirm() {
+        View root = findViewById(R.id.root);
+        if (root != null) {
+            root.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
+        }
     }
 
     private void forgetDesktop() {
@@ -706,6 +976,7 @@ public final class MainActivity extends AppCompatActivity {
         super.onResume();
         resumed = true;
         BotNotificationService.setAppForeground(this, true);
+        maybeRequireUnlock();
         if (web != null) {
             web.onResume();
             if (loadFailed && desktop != null) loadConnection();
@@ -716,6 +987,7 @@ public final class MainActivity extends AppCompatActivity {
     }
     @Override protected void onPause() {
         resumed = false;
+        lastPausedAtMs = System.currentTimeMillis();
         BotNotificationService.setAppForeground(this, false);
         handler.removeCallbacks(usbRetry);
         handler.removeCallbacks(networkHealthCheck);
@@ -771,7 +1043,10 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onStop() { CookieManager.getInstance().flush(); super.onStop(); }
     private void scheduleStartupUpdateCheck() {
         if ("robolectric".equalsIgnoreCase(android.os.Build.FINGERPRINT)) return;
-        updateExecutor.execute(() -> AppUpdater.cleanupCache(getApplicationContext()));
+        updateExecutor.execute(() -> {
+            AppUpdater.cleanupCache(getApplicationContext());
+            ShareIntake.cleanupCameraCache(getApplicationContext());
+        });
         handler.postDelayed(() -> checkForAppUpdate(false), 3000);
     }
 

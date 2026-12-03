@@ -788,3 +788,24 @@ test("phone chat toolbar exposes YOLO toggle, Git context, and photo attachment 
   await expect(page.getByLabel("Message your desktop agent")).toContainText("branch `main`");
   await expect(page.getByLabel("Message your desktop agent")).toContainText("+console.log('hi');");
 });
+
+test("phone accepts native share drafts, shared images, and shortcut panel jumps", async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("velum-share-draft", {
+      detail: {
+        text: "Shared from Chrome: https://example.com/pr/9",
+        imageName: "screen.png",
+        imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+        imageSize: 12,
+      },
+      cancelable: true,
+    }));
+  });
+  await expect(page.getByLabel("Message your desktop agent")).toContainText("Shared from Chrome: https://example.com/pr/9");
+  await expect(page.locator(".phone-attachment-preview")).toContainText("screen.png");
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent("velum-open-panel", { detail: "kanban", cancelable: true }));
+  });
+  await expect(page.getByRole("dialog")).toBeVisible();
+});
