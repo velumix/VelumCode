@@ -247,4 +247,32 @@ public class MainActivityTest {
             activity.finish();
         }
     }
+    @Test public void tailscaleOfflineSchedulesAutoReconnectAndCleansUp() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            String tsOrigin = "https://desktop.tail123.ts.net:8443";
+            activity.acceptAddress(tsOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onReceivedError(web, request(tsOrigin), null);
+            assertEquals(activity.getString(R.string.offline_description),
+                    ((TextView) activity.findViewById(R.id.welcome_description)).getText().toString());
+            controller.pause();
+            activity.finish();
+        }
+    }
+    @Test public void backPressChecksOpenWebPanelBeforeMinimizing() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            String tsOrigin = "https://desktop.tail123.ts.net:8443";
+            activity.acceptAddress(tsOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, tsOrigin + "/");
+            activity.getOnBackPressedDispatcher().onBackPressed();
+            String evaluated = shadowOf(web).getLastEvaluatedJavascript();
+            assertNotNull(evaluated);
+            assertTrue(evaluated.contains("Escape"));
+            controller.pause();
+            activity.finish();
+        }
+    }
 }

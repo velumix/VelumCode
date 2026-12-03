@@ -5,6 +5,9 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
@@ -65,6 +68,22 @@ public final class MainActivity extends AppCompatActivity {
     private boolean resumed;
     private volatile boolean usbProbeRunning;
     private final ExecutorService usbProbeExecutor = Executors.newSingleThreadExecutor();
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private static final String CLOSE_OPEN_PANEL_JS =
+            "(function(){"
+            + "var open=document.querySelector('dialog[open],[role=\"dialog\"],#phone-sessions,.phone-settings,.correction-composer');"
+            + "if(!open)return false;"
+            + "var ev=new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true});"
+            + "var target=document.activeElement&&document.activeElement!==document.body?document.activeElement:open;"
+            + "target.dispatchEvent(ev);"
+            + "if(!ev.defaultPrevented){"
+            + "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true}));"
+            + "window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',keyCode:27,bubbles:true,cancelable:true}));"
+            + "}"
+            + "if(open.tagName==='DIALOG'&&open.open){open.dispatchEvent(new Event('cancel',{cancelable:true}));}"
+            + "return true;"
+            + "})()";
     private volatile boolean updateBusy;
     private File pendingUpdateApk;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
@@ -116,10 +135,21 @@ public final class MainActivity extends AppCompatActivity {
         findViewById(R.id.paste_link).setOnClickListener(v -> enterAddress());
         findViewById(R.id.tailscale).setOnClickListener(v -> openTailscale());
         findViewById(R.id.usb).setOnClickListener(v -> connectUsb());
+        findViewById(R.id.check_updates).setOnClickListener(v -> checkForAppUpdate(true));
         findViewById(R.id.connection_menu).setOnClickListener(this::showMenu);
+        registerNetworkObserver();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                // Keep the WebView and drafts alive when returning to the launcher.
+                if (web != null && web.getVisibility() == View.VISIBLE
+                        && desktop != null && desktop.contains(web.getUrl())) {
+                    web.evaluateJavascript(CLOSE_OPEN_PANEL_JS, value -> {
+                        if (!"true".equals(value) && !isFinishing() && !isDestroyed()) {
+                            // Keep the WebView and drafts alive when returning to the launcher.
+                            moveTaskToBack(true);
+                        }
+                    });
+                    return;
+                }
                 moveTaskToBack(true);
             }
         });
@@ -376,20 +406,47 @@ public final class MainActivity extends AppCompatActivity {
         return address.hostname;
     }
 
+    private void registerNetworkObserver() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+                @Override public void onAvailable(Network network) {
+                    handler.post(() -> onNetworkChanged());
+                }
+                @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    handler.post(() -> onNetworkChanged());
+                }
+            };
+            cm.registerDefaultNetworkCallback(cb);
+            connectivityManager = cm;
+            networkCallback = cb;
+        } catch (RuntimeException ignored) { }
+    }
+
+    private void onNetworkChanged() {
+        if (resumed && loadFailed && desktop != null && !desktop.usb && !isFinishing() && !isDestroyed()) {
+            scheduleUsbRetry(300);
+        }
+    }
+
     private void scheduleUsbRetry(long delayMs) {
         handler.removeCallbacks(usbRetry);
-        if (resumed && loadFailed && desktop != null && (desktop.usb || desktop.lan || desktop.tunnel) && !isFinishing() && !isDestroyed()) {
+        if (resumed && loadFailed && desktop != null && !isFinishing() && !isDestroyed()) {
             handler.postDelayed(usbRetry, delayMs);
         }
     }
 
     private void probeUsbAndReconnect() {
         DesktopAddress target = desktop;
-        if (!resumed || !loadFailed || target == null || (!target.usb && !target.lan && !target.tunnel) || isFinishing() || isDestroyed() || usbProbeRunning) return;
+        if (!resumed || !loadFailed || target == null || isFinishing() || isDestroyed() || usbProbeRunning) return;
         usbProbeRunning = true;
         final String host = target.usb ? "127.0.0.1" : target.hostname;
-        final int port = target.usb ? DesktopAddress.USB_PORT : target.lan ? DesktopAddress.LAN_PORT : 443;
-        final int timeoutMs = target.tunnel ? 2000 : 800;
+        final int port = target.usb ? DesktopAddress.USB_PORT
+                : target.lan ? DesktopAddress.LAN_PORT
+                : target.tunnel ? 443
+                : 8443;
+        final int timeoutMs = (target.usb || target.lan) ? 800 : 2000;
         try {
             usbProbeExecutor.execute(() -> {
                 boolean reachable = false;
@@ -641,6 +698,11 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onDestroy() {
         resumed = false;
         cancelPicture();
+        if (connectivityManager != null && networkCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(networkCallback); }
+            catch (RuntimeException ignored) { }
+            networkCallback = null;
+        }
         handler.removeCallbacksAndMessages(null);
         usbProbeExecutor.shutdownNow();
         updateExecutor.shutdownNow();
