@@ -29,8 +29,25 @@ import { ClientMeasurement } from '../turnMeasurement';
 const ContextPanel = lazy(() => import('../components/ContextPanel'));
 const NewChatModal = lazy(() => import('./NewChatModal'));
 const ProvidersAuthModal = lazy(() => import('./ProvidersAuthModal'));
+const MobileGitModal = lazy(() => import('./MobileGitModal'));
+const MobileTerminalModal = lazy(() => import('./MobileTerminalModal'));
+const MobileSkillsSwarmModal = lazy(() => import('./MobileSkillsSwarmModal'));
 import type { ProjectsResponse } from './NewChatModal';
 import type { ProvidersAuthOverview } from './ProvidersAuthModal';
+import type { GitState } from '../components/gitStatus';
+import type { RemoteTerminalSnapshot } from './MobileTerminalModal';
+import type { SessionSkillsPayload } from './MobileSkillsSwarmModal';
+
+interface DesktopUpdateStatus {
+  supported: boolean;
+  automatic: boolean;
+  current_version: string;
+  phase: "idle" | "checking" | "current" | "available" | "downloading" | "ready" | "installing" | "error";
+  version?: string | null;
+  downloaded?: number;
+  total?: number | null;
+  error?: string | null;
+}
 
 interface Device { id: string; name: string; control: boolean }
 interface Pending { name: string; code: string; expires_at: number }
@@ -98,6 +115,14 @@ export default function RemoteApp() {
   const [botsOpen,setBotsOpen]=useState<""|"dashboard"|"profiles">("");
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [providersOpen, setProvidersOpen] = useState(false);
+  const [gitOpen, setGitOpen] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [skillsSwarmOpen, setSkillsSwarmOpen] = useState<"" | "skills" | "swarm">("");
+  const [swarmEnabled, setSwarmEnabled] = useState(false);
+  const [swarmTargets, setSwarmTargets] = useState<string[]>([]);
+  const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateStatus | null>(null);
+  const [updateBusy, setUpdateBusy] = useState(false);
+  const [confirmUpdateInstall, setConfirmUpdateInstall] = useState(false);
   const [context, setContext] = useState<{id:string;snapshot:string}|null>(null);
   useEffect(() => { if (context && (!device || !sessions.some(s => s.id === context.id))) setContext(null); }, [context, device, sessions]);
   const [bots,setBots]=useState<BotProfile[]>([]);
@@ -121,6 +146,15 @@ export default function RemoteApp() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [listOpen, installHelp]);
+
+  useEffect(() => {
+    if (!installHelp || !device || !connected) return;
+    let active = true;
+    void api<DesktopUpdateStatus>("/updates")
+      .then((status) => { if (active) setDesktopUpdate(status); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [installHelp, device, connected]);
 
   useEffect(() => {
     const onSelect = (event: Event) => {
@@ -379,6 +413,13 @@ export default function RemoteApp() {
         prompt = prompt ? `${tag}\n\n${prompt}` : `${tag}\n\nPlease inspect and analyze this attached image.`;
         setPendingAttachment(null);
       }
+      if ((swarmEnabled || /^\/(swarm|delegate)\b/i.test(prompt)) && !prompt.includes("<velum-swarm-roster")) {
+        const roster = swarmTargets.length
+          ? swarmTargets.join(", ")
+          : "bonsai-fast, bonsai, codex, claude, antigravity, opencode";
+        const swarmHeader = `<velum-swarm-roster targets="${roster}">Multi-provider swarm delegation is active. Preferred delegation targets: ${roster}. Use list_swarm_providers, run_swarm (for 2+ parallel subtasks), delegate_task (for single specialist handoffs), swarm_board, and write_todos (or Velum MCP equivalents swarm_list_providers / swarm_run / swarm_delegate_task / swarm_board) to coordinate across models and synthesize their results.</velum-swarm-roster>`;
+        prompt = `${swarmHeader}\n\n${prompt}`;
+      }
       await api(`/sessions/${encodeURIComponent(id)}/send`, { prompt });
       setDrafts((drafts) => ({ ...drafts, [id]: drafts[id]?.trim() === rawDraft ? "" : (drafts[id] ?? "") }));
       await refreshRef.current();
@@ -404,6 +445,21 @@ export default function RemoteApp() {
     try { await api(`/sessions/${encodeURIComponent(selected)}/stop`, {}); await refreshRef.current(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
+  };
+
+  const runDesktopUpdateAction = async (action: "check" | "download" | "install") => {
+    if (!device?.control || !connected || updateBusy) return;
+    setUpdateBusy(true); setError("");
+    try {
+      const res = await api<DesktopUpdateStatus & { restarting?: boolean }>("/updates", { action });
+      if (action === "install") {
+        setConfirmUpdateInstall(false);
+        setDesktopUpdate((prev) => prev ? { ...prev, phase: "installing" } : prev);
+      } else {
+        setDesktopUpdate(res);
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setUpdateBusy(false); }
   };
 
   const disconnect = async () => {
@@ -436,6 +492,18 @@ export default function RemoteApp() {
     <nav className="phone-tools" aria-label="Workspace tools"><button aria-label="Bot Dashboard" disabled={!current||!connected} onClick={()=>setBotsOpen("dashboard")}><Icon name="sparkles" size={17}/>Live</button><button disabled={!current||!connected} onClick={()=>setBotsOpen("profiles")}><Icon name="chat" size={17}/>Bots</button><button aria-label="Kanban" disabled={!current||!connected} onClick={()=>setBoardSession(selected)}><Icon name="board" size={17}/>Kanban</button><button aria-label="Memory" disabled={!current||!connected} onClick={()=>{setMemorySeed(undefined);setMemorySession(selected);}}><Icon name="memory" size={17}/>Memory</button>{current && <button type="button" className="phone-context" aria-label="Project context & diagnostics" title="Project context & diagnostics" disabled={!connected} onClick={e => setContext({id:current.id,snapshot:chatSnapshot(e.currentTarget.closest('.phone-app'),current.provider || 'muse',current.options || defaultOptions,current.running,'phone')})}><Icon name="settings" size={18}/><span>Context</span></button>}</nav>
     {installHelp && <section className="phone-settings" aria-label="Phone settings"><strong>{device.name}</strong><p>{computer || "Your desktop"}</p><p>{device.control ? (current?.yolo ? "View and control · YOLO mode on" : "View and control · standard agent permissions") : "View-only access"}</p>
       <button type="button" onClick={() => { setInstallHelp(false); setProvidersOpen(true); }}>Providers &amp; sign-in</button>
+      {current && <button type="button" disabled={!connected} onClick={() => { setInstallHelp(false); setGitOpen(true); }}>Git workstation</button>}
+      {current && <button type="button" disabled={!connected} onClick={() => { setInstallHelp(false); setTerminalOpen(true); }}>Desktop terminal</button>}
+      {current && <button type="button" disabled={!connected} onClick={() => { setInstallHelp(false); setSkillsSwarmOpen("skills"); }}>Skills &amp; Swarm</button>}
+      {desktopUpdate && <div className="phone-update-box">
+        <p>Desktop v{desktopUpdate.current_version} · {desktopUpdate.phase === "available" ? `v${desktopUpdate.version} available` : desktopUpdate.phase === "ready" ? `v${desktopUpdate.version} ready` : desktopUpdate.phase === "downloading" ? "Downloading…" : desktopUpdate.phase === "installing" ? "Restarting desktop…" : desktopUpdate.phase === "current" ? "Up to date" : desktopUpdate.error || "Idle"}</p>
+        {device.control && desktopUpdate.supported && <div className="phone-update-actions">
+          <button type="button" disabled={updateBusy || !connected} onClick={() => void runDesktopUpdateAction("check")}>Check for update</button>
+          {desktopUpdate.phase === "available" && <button type="button" disabled={updateBusy || !connected} onClick={() => void runDesktopUpdateAction("download")}>Download v{desktopUpdate.version}</button>}
+          {desktopUpdate.phase === "ready" && !confirmUpdateInstall && <button type="button" disabled={updateBusy || !connected} onClick={() => setConfirmUpdateInstall(true)}>Install &amp; restart desktop</button>}
+          {confirmUpdateInstall && <><button type="button" disabled={updateBusy || !connected} onClick={() => void runDesktopUpdateAction("install")}>Confirm restart</button><button type="button" onClick={() => setConfirmUpdateInstall(false)}>Cancel</button></>}
+        </div>}
+      </div>}
       <button type="button" onClick={() => setAppearanceOpen(true)}>Appearance & preferences</button>
       {install ? <button onClick={() => void install.prompt().then(() => setInstall(null))}>Add to home screen</button> : <p>Use your browser menu → Add to Home screen or Install app.</p>}
       <button onClick={() => setSignout(true)}>Disconnect this phone</button>
@@ -533,6 +601,15 @@ export default function RemoteApp() {
         <button type="button" className="phone-action-btn" aria-label="Add Git context" title="Add current Git diff or status to draft" disabled={!connected || busy} onClick={() => void attachGitContext()}>
           <Icon name="branch" size={15} /><span>Git</span>
         </button>
+        <button type="button" className="phone-action-btn" aria-label="Open Git workstation" title="Stage, diff, commit, switch branches, pull and push" disabled={!connected || busy} onClick={() => setGitOpen(true)}>
+          <Icon name="diff" size={15} /><span>Repo</span>
+        </button>
+        <button type="button" className="phone-action-btn" aria-label="Open desktop terminal" title="Open live interactive desktop terminal" disabled={!connected || busy} onClick={() => setTerminalOpen(true)}>
+          <Icon name="terminal" size={15} /><span>Terminal</span>
+        </button>
+        <button type="button" className={`phone-action-btn${swarmEnabled ? " phone-yolo-btn on" : ""}`} aria-label="Skills & Swarm" title="Configure conversation skills and multi-provider swarm" disabled={!connected || busy} onClick={() => setSkillsSwarmOpen(swarmEnabled ? "swarm" : "skills")}>
+          <Icon name="layers" size={15} /><span>{swarmEnabled ? "Swarm" : "Skills"}</span>
+        </button>
       </div>}
       {pendingAttachment && <div className="phone-attachment-preview">
         <img src={pendingAttachment.dataUrl} alt={pendingAttachment.name} />
@@ -581,6 +658,45 @@ export default function RemoteApp() {
       loadOverview={() => api<ProvidersAuthOverview>('/providers/auth')}
       runAction={(body) => api('/providers/auth/action', body)}
       onClose={() => setProvidersOpen(false)}
+    /></Suspense>}
+    {gitOpen && current && <Suspense fallback={null}><MobileGitModal
+      canControl={!!device.control && connected}
+      loadState={() => api<GitState>(`/sessions/${encodeURIComponent(current.id)}/git/state`)}
+      loadDiff={(base, path) => api<{ diff: string; truncated?: boolean; untracked?: boolean }>(`/sessions/${encodeURIComponent(current.id)}/git/diff`, { base, path })}
+      runAction={(body) => api<{ ok: boolean; output?: string; state?: GitState }>(`/sessions/${encodeURIComponent(current.id)}/git/action`, body)}
+      onAttachDiff={device.control ? (diffText, branch, file) => {
+        const label = file ? `\`${file}\` on branch \`${branch}\`` : `branch \`${branch}\``;
+        const addition = `Here is the diff for ${label}:\n\n\`\`\`diff\n${diffText.slice(0, 8000)}\n\`\`\`\nPlease review these changes:`;
+        const existing = drafts[current.id] || "";
+        const next = existing ? `${existing}\n\n${addition}` : addition;
+        if (next.length <= 16000) setDrafts((d) => ({ ...d, [current.id]: next }));
+      } : undefined}
+      onClose={() => setGitOpen(false)}
+    /></Suspense>}
+    {terminalOpen && current && <Suspense fallback={null}><MobileTerminalModal
+      workspaceName={current.workspace.split(/[\\/]/).filter(Boolean).pop() || "Desktop"}
+      providerLabel={providerNames[current.provider || "muse"]}
+      canControl={!!device.control && connected}
+      pollTerminal={(after) => api<RemoteTerminalSnapshot>(`/sessions/${encodeURIComponent(current.id)}/terminal?after=${after}`)}
+      runAction={(body) => api(`/sessions/${encodeURIComponent(current.id)}/terminal`, body)}
+      onClose={() => setTerminalOpen(false)}
+    /></Suspense>}
+    {skillsSwarmOpen && current && <Suspense fallback={null}><MobileSkillsSwarmModal
+      initialTab={skillsSwarmOpen}
+      canControl={!!device.control && connected}
+      bots={bots}
+      swarmEnabled={swarmEnabled}
+      swarmTargets={swarmTargets}
+      loadSkills={() => api<SessionSkillsPayload>(`/sessions/${encodeURIComponent(current.id)}/skills`)}
+      saveSkills={(body) => api<Record<string, unknown>>(`/sessions/${encodeURIComponent(current.id)}/skills`, body)}
+      enableSwarmBridge={() => api('/swarm/enable', {})}
+      onChangeSwarm={(enabled, targets) => { setSwarmEnabled(enabled); setSwarmTargets(targets); }}
+      onInsertPrompt={(prefix) => {
+        const existing = drafts[current.id] || "";
+        const next = existing ? `${prefix}${existing}` : prefix;
+        if (next.length <= 16000) setDrafts((d) => ({ ...d, [current.id]: next }));
+      }}
+      onClose={() => setSkillsSwarmOpen("")}
     /></Suspense>}
   </main>;
 }

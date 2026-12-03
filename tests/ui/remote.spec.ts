@@ -411,6 +411,107 @@ async function boot(page: Page, paired = true, control = true, provider = "muse"
     if (url.pathname.endsWith("/git")) {
       return answer({ root: "C:\\project", current: "main", status: "M src/app.ts", diff: "+console.log('hi');" });
     }
+    if (url.pathname.endsWith("/git/state")) {
+      const gitState = (remote as any).gitState || {
+        root: "C:\\project",
+        current: "main",
+        upstream: "origin/main",
+        ahead: 1,
+        behind: 0,
+        status: "## main...origin/main\n M src/app.ts\n",
+        branches: [
+          { name: "main", upstream: "origin/main", head: "abc1234" },
+          { name: "feat/mobile", upstream: "", head: "def5678" },
+        ],
+        log: [{ hash: "abc1234567", short: "abc1234", author: "Neon", date: "2026-12-03", subject: "Initial commit" }],
+        remote_url: "https://github.com/velumix/VelumCode",
+      };
+      (remote as any).gitState = gitState;
+      return answer(gitState);
+    }
+    if (url.pathname.endsWith("/git/diff")) {
+      return answer({ diff: "@@ -1,1 +1,2 @@\n const a = 1;\n+const b = 2;\n", truncated: false, untracked: false });
+    }
+    if (url.pathname.endsWith("/git/action")) {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      const gs = (remote as any).gitState;
+      if (body.action === "stage" || body.action === "stage_all") {
+        gs.status = "## main...origin/main\nM  src/app.ts\n";
+      } else if (body.action === "commit") {
+        gs.status = "## main...origin/main\n";
+        gs.log.unshift({ hash: "9999999999", short: "9999999", author: "Neon", date: "2026-12-03", subject: body.message });
+      } else if (body.action === "checkout") {
+        gs.current = body.branch;
+      }
+      return answer({ ok: true, output: "done", state: gs });
+    }
+    if (url.pathname.endsWith("/terminal")) {
+      const term = (remote as any).term || {
+        open: false, running: false, mode: "shell", cols: 92, rows: 26, seq: 0,
+        screen: "", cursor_row: 0, cursor_col: 0, chunks: [], exit_code: null,
+      };
+      (remote as any).term = term;
+      if (request.method() === "GET") return answer(term);
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      if (body.action === "open") {
+        term.open = true; term.running = true; term.mode = body.mode || "shell"; term.seq += 1;
+        term.screen = "PS C:\\Projects\\VelumCode> ";
+        return answer(term);
+      }
+      if (body.action === "write") {
+        term.seq += 1;
+        term.screen += `${body.data.trim()}\nOn branch main\nPS C:\\Projects\\VelumCode> `;
+        return answer({ ok: true });
+      }
+      if (body.action === "close") {
+        term.open = false; term.running = false;
+        return answer({ ok: true });
+      }
+      return answer({ ok: true });
+    }
+    if (url.pathname.endsWith("/skills")) {
+      const sk = (remote as any).skills || {
+        installed: [{
+          manifest: { apiVersion: 1, id: "strict-review", name: "Strict Code Review", version: "1.0.0", description: "Check security and edge cases.", author: "Velum", entry: "SKILL.md", tags: ["review"] },
+          digest: "abc", enabled: true, origin: null,
+        }],
+        selected: [] as string[],
+      };
+      (remote as any).skills = sk;
+      if (request.method() === "GET") return answer(sk);
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      if (body.action === "select") {
+        sk.selected = body.skill_ids;
+        return answer({ ok: true, selected: sk.selected });
+      }
+      if (body.action === "enable") {
+        const found = sk.installed.find((i: any) => i.manifest.id === body.id);
+        if (found) found.enabled = !!body.enabled;
+        return answer({ ok: true, installed: sk.installed });
+      }
+      return answer({ ok: true });
+    }
+    if (url.pathname === "/api/swarm/enable") {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      return answer({ permissions: { enabled: true, swarm: true } });
+    }
+    if (url.pathname === "/api/updates") {
+      const upd = (remote as any).update || {
+        supported: true, automatic: true, current_version: "0.7.53", phase: "idle", version: null, downloaded: 0, total: null, error: null,
+      };
+      (remote as any).update = upd;
+      if (request.method() === "GET") return answer(upd);
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      if (body.action === "check") { upd.phase = "available"; upd.version = "0.7.54"; return answer(upd); }
+      if (body.action === "download") { upd.phase = "ready"; return answer(upd); }
+      if (body.action === "install") { upd.phase = "installing"; return answer({ ok: true, restarting: true }); }
+      return answer(upd);
+    }
     if (url.pathname.endsWith("/attach")) {
       expect(request.headers()["x-muse-request"]).toBe("1");
       if (!remote.control) return answer({ error: "View only" }, 403);
@@ -939,4 +1040,59 @@ test("phone opens Providers & sign-in from an OAuth expiry notice and closes ext
   await expect(page.locator(".phone-session-item")).toHaveCount(2);
   await page.getByRole("button", { name: "Close Second chat" }).click();
   await expect(page.locator(".phone-session-item")).toHaveCount(1);
+});
+
+test("phone supports full desktop parity: Git workstation, live terminal, Skills & Swarm, and desktop updates", async ({ page }) => {
+  const remote = await boot(page, true, true, "muse", false);
+
+  // 1. Mobile Git Workstation: inspect diff, stage, commit, switch branch
+  await page.getByRole("button", { name: "Open Git workstation" }).click();
+  const gitDialog = page.getByRole("dialog", { name: "Git workstation" });
+  await expect(gitDialog).toBeVisible();
+  await gitDialog.locator(".phone-git-file-main").first().click();
+  await expect(gitDialog.locator(".phone-git-diff-pre")).toContainText("+const b = 2;");
+  await gitDialog.getByRole("button", { name: "Stage src/app.ts" }).click();
+  await gitDialog.getByLabel("Commit message").fill("Ship mobile git");
+  await gitDialog.getByRole("button", { name: "Commit" }).click();
+  await expect(gitDialog).toContainText("Working tree is clean");
+  await gitDialog.getByRole("tab", { name: /Branches/ }).click();
+  await gitDialog.getByRole("button", { name: /feat\/mobile/ }).click();
+  await expect(gitDialog.locator("h2")).toContainText("feat/mobile");
+  await gitDialog.getByRole("button", { name: "Close Git workstation" }).click();
+
+  // 2. Mobile Interactive Desktop Terminal
+  await page.getByRole("button", { name: "Open desktop terminal" }).click();
+  const termDialog = page.getByRole("dialog", { name: "Desktop terminal" });
+  await expect(termDialog).toBeVisible();
+  await expect(termDialog.getByLabel("Terminal output")).toContainText("PS C:\\Projects\\VelumCode>");
+  await termDialog.getByLabel("Terminal command").fill("git status");
+  await termDialog.getByRole("button", { name: "Run" }).click();
+  await expect(termDialog.getByLabel("Terminal output")).toContainText("On branch main");
+  await termDialog.getByRole("button", { name: "Close terminal" }).click();
+
+  // 3. Mobile Skills & Swarm
+  await page.getByRole("button", { name: "Skills & Swarm" }).click();
+  const skillsDialog = page.getByRole("dialog", { name: "Skills & Swarm" });
+  await expect(skillsDialog).toBeVisible();
+  await skillsDialog.getByRole("button", { name: "Use in this chat" }).click();
+  await expect(skillsDialog).toContainText("Remove from chat");
+  await skillsDialog.getByRole("tab", { name: /Swarm/ }).click();
+  await skillsDialog.getByRole("button", { name: "Enable Swarm" }).click();
+  await skillsDialog.getByRole("button", { name: /Claude Code/ }).click();
+  await skillsDialog.getByRole("button", { name: "Close Skills & Swarm" }).click();
+
+  await page.getByLabel("Message your desktop agent").fill("Audit the API routes");
+  await page.getByRole("button", { name: "Send message" }).click();
+  expect(remote.sends[0]).toContain('<velum-swarm-roster targets="claude">');
+
+  // 4. Remote Desktop Update trigger in Phone settings
+  await page.getByRole("button", { name: "Phone settings" }).click();
+  await expect(page.locator(".phone-update-box")).toContainText("Desktop v0.7.53");
+  await page.getByRole("button", { name: "Check for update" }).click();
+  await expect(page.locator(".phone-update-box")).toContainText("v0.7.54 available");
+  await page.getByRole("button", { name: "Download v0.7.54" }).click();
+  await expect(page.locator(".phone-update-box")).toContainText("v0.7.54 ready");
+  await page.getByRole("button", { name: "Install & restart desktop" }).click();
+  await page.getByRole("button", { name: "Confirm restart" }).click();
+  await expect(page.locator(".phone-update-box")).toContainText("Restarting desktop");
 });

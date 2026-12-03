@@ -628,6 +628,159 @@ pub fn git_remote_url(root: &Path) -> Result<Option<String>, String> {
     }
 }
 
+fn run_git_write(
+    operation: &str,
+    repository: &Path,
+    args: &[&str],
+    paths: &[PathBuf],
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-c")
+        .arg(format!("safe.directory={}", repository.display()))
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args);
+    if !paths.is_empty() {
+        cmd.arg("--");
+        for path in paths {
+            cmd.arg(path);
+        }
+    }
+    cmd.current_dir(repository)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|_| "Git is unavailable on the host PATH.".to_string())?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let out = std::thread::spawn(move || read_bounded(stdout, 16_000));
+    let err = std::thread::spawn(move || read_bounded(stderr, 8_000));
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            _ => {}
+        }
+        if started.elapsed() > std::time::Duration::from_secs(timeout_secs) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    let output = out
+        .join()
+        .map_err(|_| format!("Cannot collect Git {operation} output."))??;
+    let detail = err
+        .join()
+        .map(|r| r.unwrap_or_default())
+        .unwrap_or_default();
+    let status = status.ok_or(format!("Git {operation} timed out."))?;
+    let out_text = String::from_utf8_lossy(&output.0).trim().to_string();
+    let err_text = String::from_utf8_lossy(&detail.0).trim().to_string();
+    if !status.success() {
+        let combined = if !err_text.is_empty() {
+            err_text
+        } else {
+            out_text
+        };
+        let summary: String = combined
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Err(if summary.is_empty() {
+            format!("Git {operation} failed (exit {:?}).", status.code())
+        } else {
+            summary.chars().take(400).collect()
+        });
+    }
+    Ok(if !out_text.is_empty() {
+        out_text
+    } else {
+        err_text
+    })
+}
+
+pub fn git_stage(root: &Path, relative: Option<&str>) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    if let Some(rel) = relative.filter(|s| !s.trim().is_empty()) {
+        let checked = check_diff_path(rel)?;
+        run_git_write("add", &repository, &["add"], &[checked], 15)
+    } else {
+        run_git_write("add", &repository, &["add", "-A"], &[], 15)
+    }
+}
+
+pub fn git_unstage(root: &Path, relative: Option<&str>) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    if let Some(rel) = relative.filter(|s| !s.trim().is_empty()) {
+        let checked = check_diff_path(rel)?;
+        run_git_write("reset", &repository, &["reset", "HEAD"], &[checked], 15)
+    } else {
+        run_git_write("reset", &repository, &["reset", "HEAD"], &[], 15)
+    }
+}
+
+pub fn git_discard(root: &Path, relative: &str) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    let checked = check_diff_path(relative)?;
+    run_git_write("checkout", &repository, &["checkout"], &[checked], 15)
+}
+
+pub fn git_commit(root: &Path, message: &str) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    let msg = message.trim();
+    if msg.is_empty() || msg.len() > 2000 {
+        return Err("Enter a commit message between 1 and 2,000 characters.".into());
+    }
+    run_git_write("commit", &repository, &["commit", "-m", msg], &[], 20)
+}
+
+pub fn git_checkout(root: &Path, branch: &str, create: bool) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    let branch = branch.trim();
+    if branch.is_empty() || branch.len() > 160 {
+        return Err("Enter a valid branch name.".into());
+    }
+    let checked = check_revision(branch)?;
+    if create {
+        run_git_write(
+            "checkout",
+            &repository,
+            &["checkout", "-b", checked],
+            &[],
+            15,
+        )
+    } else {
+        run_git_write("checkout", &repository, &["checkout", checked], &[], 15)
+    }
+}
+
+pub fn git_pull(root: &Path) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    run_git_write("pull", &repository, &["pull", "--ff-only"], &[], 45)
+}
+
+pub fn git_push(root: &Path) -> Result<String, String> {
+    let repository = repository_root(root).ok_or("No Git repository detected.")?;
+    run_git_write("push", &repository, &["push"], &[], 45)
+}
+
 // Drain both pipes even after the retained output is full, so a large tree
 // cannot fill a pipe and deadlock Git. Never retain stderr/config contents.
 fn read_bounded(mut reader: impl Read, cap: usize) -> Result<(Vec<u8>, bool), String> {

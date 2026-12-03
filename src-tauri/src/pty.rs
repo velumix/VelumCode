@@ -1,5 +1,5 @@
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,9 +17,44 @@ pub struct PtySession {
     _continuation: Option<crate::runner::TerminalLease>,
 }
 
+pub struct RemoteTerminalBuffer {
+    parser: vt100::Parser,
+    chunks: VecDeque<(u64, String)>,
+    chunk_bytes: usize,
+    seq: u64,
+    cols: u16,
+    rows: u16,
+    mode: String,
+    running: bool,
+    exit_code: Option<u32>,
+}
+
+pub struct RemoteTerminal {
+    master: Box<dyn MasterPty + Send>,
+    writer: Mutex<Box<dyn std::io::Write + Send>>,
+    child: PtyChild,
+    buffer: Arc<Mutex<RemoteTerminalBuffer>>,
+}
+
+#[derive(serde::Serialize, Clone)]
+pub struct RemoteTerminalSnapshot {
+    pub open: bool,
+    pub running: bool,
+    pub mode: String,
+    pub cols: u16,
+    pub rows: u16,
+    pub seq: u64,
+    pub screen: String,
+    pub cursor_row: u16,
+    pub cursor_col: u16,
+    pub chunks: Vec<(u64, String)>,
+    pub exit_code: Option<u32>,
+}
+
 #[derive(Default)]
 pub struct PtyState {
     sessions: Mutex<HashMap<String, PtySession>>,
+    remote_sessions: Mutex<HashMap<String, RemoteTerminal>>,
 }
 
 impl PtyState {
@@ -29,6 +64,257 @@ impl PtyState {
                 stop_child(&session.child);
             }
         }
+        if let Ok(mut remote) = self.remote_sessions.lock() {
+            for (_, session) in remote.drain() {
+                stop_child(&session.child);
+            }
+        }
+    }
+
+    pub fn remote_close(&self, id: &str) {
+        let removed = self
+            .remote_sessions
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(id));
+        if let Some(session) = removed {
+            stop_child(&session.child);
+        }
+    }
+
+    pub fn remote_open(
+        &self,
+        id: &str,
+        workspace: &Path,
+        provider: Option<crate::providers::Provider>,
+        mode: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<RemoteTerminalSnapshot, String> {
+        self.remote_close(id);
+        let cols = cols.clamp(40, 200);
+        let rows = rows.clamp(12, 60);
+        let pty_system = native_pty_system();
+        let pair = pty_system
+            .openpty(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("Failed to open remote terminal: {e}"))?;
+
+        let (mut cmd, resolved_mode) = if mode == "provider" {
+            let prov = provider.unwrap_or_default();
+            let bin = prov.resolve().ok_or_else(|| prov.missing())?;
+            (build_command(&bin), format!("{prov:?}").to_lowercase())
+        } else {
+            #[cfg(windows)]
+            let cmd = {
+                let mut c = CommandBuilder::new("powershell.exe");
+                c.arg("-NoLogo");
+                c
+            };
+            #[cfg(not(windows))]
+            let cmd = {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+                CommandBuilder::new(shell)
+            };
+            (cmd, "shell".to_string())
+        };
+        if workspace.is_dir() {
+            cmd.cwd(workspace);
+        } else {
+            cmd.cwd(home_dir());
+        }
+
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| format!("Failed to attach terminal input: {e}"))?;
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| format!("Failed to attach terminal output: {e}"))?;
+        let child_proc = pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| format!("Failed to launch terminal: {e}"))?;
+        let child: PtyChild = Arc::new(Mutex::new(Some(child_proc)));
+        let buffer = Arc::new(Mutex::new(RemoteTerminalBuffer {
+            parser: vt100::Parser::new(rows, cols, 400),
+            chunks: VecDeque::new(),
+            chunk_bytes: 0,
+            seq: 0,
+            cols,
+            rows,
+            mode: resolved_mode,
+            running: true,
+            exit_code: None,
+        }));
+
+        {
+            let mut map = self
+                .remote_sessions
+                .lock()
+                .map_err(|_| "Remote terminal state unavailable.".to_string())?;
+            map.insert(
+                id.to_owned(),
+                RemoteTerminal {
+                    master: pair.master,
+                    writer: Mutex::new(writer),
+                    child: Arc::clone(&child),
+                    buffer: Arc::clone(&buffer),
+                },
+            );
+        }
+
+        let buf_ref = Arc::clone(&buffer);
+        let child_ref = Arc::clone(&child);
+        std::thread::spawn(move || {
+            let mut raw = [0u8; READ_CHUNK];
+            let mut pending: Vec<u8> = Vec::new();
+            const MAX_CHUNK_BYTES: usize = 128 * 1024;
+            loop {
+                match reader.read(&mut raw) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let slice = &raw[..n];
+                        pending.extend_from_slice(slice);
+                        let text = drain_valid_utf8(&mut pending);
+                        if let Ok(mut b) = buf_ref.lock() {
+                            b.parser.process(slice);
+                            if !text.is_empty() {
+                                b.seq += 1;
+                                let seq = b.seq;
+                                b.chunk_bytes += text.len();
+                                b.chunks.push_back((seq, text));
+                                while b.chunk_bytes > MAX_CHUNK_BYTES {
+                                    if let Some((_, dropped)) = b.chunks.pop_front() {
+                                        b.chunk_bytes = b.chunk_bytes.saturating_sub(dropped.len());
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let mut code: Option<u32> = None;
+            for _ in 0..EXIT_POLL_ATTEMPTS {
+                let found = child_ref
+                    .lock()
+                    .ok()
+                    .and_then(|mut c| c.as_mut().and_then(|p| p.try_wait().ok().flatten()));
+                if let Some(status) = found {
+                    code = Some(status.exit_code());
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(EXIT_POLL_INTERVAL_MS));
+            }
+            if let Ok(mut b) = buf_ref.lock() {
+                b.running = false;
+                b.exit_code = code;
+            }
+        });
+
+        Ok(self.remote_snapshot(id, 0))
+    }
+
+    pub fn remote_snapshot(&self, id: &str, after: u64) -> RemoteTerminalSnapshot {
+        let Some(buffer) = self
+            .remote_sessions
+            .lock()
+            .ok()
+            .and_then(|map| map.get(id).map(|s| Arc::clone(&s.buffer)))
+        else {
+            return RemoteTerminalSnapshot {
+                open: false,
+                running: false,
+                mode: String::new(),
+                cols: 80,
+                rows: 24,
+                seq: 0,
+                screen: String::new(),
+                cursor_row: 0,
+                cursor_col: 0,
+                chunks: Vec::new(),
+                exit_code: None,
+            };
+        };
+        let b = buffer.lock().unwrap();
+        let screen_ref = b.parser.screen();
+        let (cursor_row, cursor_col) = screen_ref.cursor_position();
+        let chunks = b
+            .chunks
+            .iter()
+            .filter(|(seq, _)| *seq > after)
+            .cloned()
+            .collect();
+        RemoteTerminalSnapshot {
+            open: true,
+            running: b.running,
+            mode: b.mode.clone(),
+            cols: b.cols,
+            rows: b.rows,
+            seq: b.seq,
+            screen: screen_ref.contents(),
+            cursor_row,
+            cursor_col,
+            chunks,
+            exit_code: b.exit_code,
+        }
+    }
+
+    pub fn remote_write(&self, id: &str, data: &str) -> Result<(), String> {
+        if data.len() > 16_384 {
+            return Err("Terminal input too large.".into());
+        }
+        let map = self
+            .remote_sessions
+            .lock()
+            .map_err(|_| "Remote terminal state unavailable.".to_string())?;
+        let session = map
+            .get(id)
+            .ok_or_else(|| "Terminal is not open. Start a terminal first.".to_string())?;
+        let mut writer = session
+            .writer
+            .lock()
+            .map_err(|_| "Terminal input unavailable.".to_string())?;
+        use std::io::Write;
+        writer
+            .write_all(data.as_bytes())
+            .and_then(|_| writer.flush())
+            .map_err(|e| format!("Failed to write to terminal: {e}"))
+    }
+
+    pub fn remote_resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        let cols = cols.clamp(40, 200);
+        let rows = rows.clamp(12, 60);
+        let map = self
+            .remote_sessions
+            .lock()
+            .map_err(|_| "Remote terminal state unavailable.".to_string())?;
+        let session = map
+            .get(id)
+            .ok_or_else(|| "Terminal is not open.".to_string())?;
+        session
+            .master
+            .resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| format!("Failed to resize terminal: {e}"))?;
+        if let Ok(mut b) = session.buffer.lock() {
+            b.cols = cols;
+            b.rows = rows;
+            b.parser.screen_mut().set_size(rows, cols);
+        }
+        Ok(())
     }
 }
 

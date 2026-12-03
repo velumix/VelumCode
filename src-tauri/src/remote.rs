@@ -1159,6 +1159,20 @@ fn router(state: WebState) -> Router {
             post(attach).layer(DefaultBodyLimit::max(14 * 1024 * 1024)),
         )
         .route("/api/sessions/{id}/git", get(git_context))
+        .route("/api/sessions/{id}/git/state", get(git_workstation_state))
+        .route("/api/sessions/{id}/git/diff", post(git_workstation_diff))
+        .route(
+            "/api/sessions/{id}/git/action",
+            post(git_workstation_action),
+        )
+        .route(
+            "/api/sessions/{id}/terminal",
+            get(terminal_poll).post(terminal_action),
+        )
+        .route(
+            "/api/sessions/{id}/skills",
+            get(session_skills_get).post(session_skills_action),
+        )
         .route("/api/sessions/{id}/memory", post(memory_request))
         .route("/api/sessions/{id}/kanban", post(kanban_request))
         .route("/api/bots", post(bots_request))
@@ -1168,6 +1182,8 @@ fn router(state: WebState) -> Router {
         .route("/api/sessions/{id}/diagnostics", get(diagnostics))
         .route("/api/providers/auth", get(providers_auth))
         .route("/api/providers/auth/action", post(providers_auth_action))
+        .route("/api/swarm/enable", post(swarm_enable))
+        .route("/api/updates", get(updates_get).post(updates_action))
         .route("/api/providers/{provider}/models", get(models))
         .route("/api/events", get(events))
         .fallback(asset)
@@ -2329,6 +2345,306 @@ async fn providers_auth_action(
     }
 }
 
+async fn git_workstation_state(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let workspace = session_workspace(&app, &id)?;
+    let git = crate::app_context::git_state(workspace)
+        .await
+        .map_err(bad)?;
+    Ok(Json(git))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitDiffQuery {
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn git_workstation_diff(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<GitDiffQuery>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let workspace = session_workspace(&app, &id)?;
+    let base = body.base.unwrap_or_default();
+    let path = body.path.unwrap_or_default();
+    let diff = crate::app_context::git_file_diff(workspace, base, path)
+        .await
+        .map_err(bad)?;
+    Ok(Json(diff))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum GitWorkstationAction {
+    Stage {
+        path: Option<String>,
+    },
+    Unstage {
+        path: Option<String>,
+    },
+    StageAll {},
+    UnstageAll {},
+    Discard {
+        path: String,
+    },
+    Commit {
+        message: String,
+    },
+    Checkout {
+        branch: String,
+        #[serde(default)]
+        create: bool,
+    },
+    Pull {},
+    Push {},
+}
+
+async fn git_workstation_action(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(action): Json<GitWorkstationAction>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let workspace = session_workspace(&app, &id)?;
+    let ws_clone = workspace.clone();
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        let root = std::path::Path::new(&ws_clone);
+        match action {
+            GitWorkstationAction::Stage { path } => {
+                crate::workspace_tools::git_stage(root, path.as_deref())
+            }
+            GitWorkstationAction::Unstage { path } => {
+                crate::workspace_tools::git_unstage(root, path.as_deref())
+            }
+            GitWorkstationAction::StageAll {} => crate::workspace_tools::git_stage(root, None),
+            GitWorkstationAction::UnstageAll {} => crate::workspace_tools::git_unstage(root, None),
+            GitWorkstationAction::Discard { path } => {
+                crate::workspace_tools::git_discard(root, &path)
+            }
+            GitWorkstationAction::Commit { message } => {
+                crate::workspace_tools::git_commit(root, &message)
+            }
+            GitWorkstationAction::Checkout { branch, create } => {
+                crate::workspace_tools::git_checkout(root, &branch, create)
+            }
+            GitWorkstationAction::Pull {} => crate::workspace_tools::git_pull(root),
+            GitWorkstationAction::Push {} => crate::workspace_tools::git_push(root),
+        }
+    })
+    .await
+    .map_err(|e| bad(e.to_string()))?
+    .map_err(bad)?;
+    let refreshed = crate::app_context::git_state(workspace)
+        .await
+        .map_err(bad)?;
+    Ok(Json(
+        json!({"ok": true, "output": output, "state": refreshed}),
+    ))
+}
+
+#[derive(Default, Deserialize)]
+struct TerminalPollQuery {
+    #[serde(default)]
+    after: u64,
+}
+
+async fn terminal_poll(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(query): Query<TerminalPollQuery>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let snap = app
+        .state::<crate::pty::PtyState>()
+        .remote_snapshot(&id, query.after);
+    Ok(Json(json!(snap)))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum TerminalAction {
+    Open {
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        cols: Option<u16>,
+        #[serde(default)]
+        rows: Option<u16>,
+    },
+    Write {
+        data: String,
+    },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
+    Close {},
+}
+
+async fn terminal_action(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(action): Json<TerminalAction>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let pty = app.state::<crate::pty::PtyState>();
+    match action {
+        TerminalAction::Open { mode, cols, rows } => {
+            let summary = app
+                .state::<SessionLog>()
+                .summaries()
+                .into_iter()
+                .find(|s| s.id == id)
+                .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Conversation not found.".into()))?;
+            let mode = mode.unwrap_or_else(|| "shell".into());
+            let snap = pty
+                .remote_open(
+                    &id,
+                    std::path::Path::new(&summary.workspace),
+                    Some(summary.provider),
+                    &mode,
+                    cols.unwrap_or(92),
+                    rows.unwrap_or(28),
+                )
+                .map_err(bad)?;
+            Ok(Json(json!(snap)))
+        }
+        TerminalAction::Write { data } => {
+            pty.remote_write(&id, &data).map_err(bad)?;
+            Ok(Json(json!({"ok": true})))
+        }
+        TerminalAction::Resize { cols, rows } => {
+            pty.remote_resize(&id, cols, rows).map_err(bad)?;
+            Ok(Json(json!({"ok": true})))
+        }
+        TerminalAction::Close {} => {
+            pty.remote_close(&id);
+            Ok(Json(json!({"ok": true})))
+        }
+    }
+}
+
+async fn session_skills_get(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let installed = crate::skills::skills_list(app.state::<crate::skills::SkillState>());
+    let selected = crate::runner::session_skill_ids(&app.state::<crate::runner::AgentState>(), &id);
+    Ok(Json(json!({
+        "installed": installed,
+        "selected": selected,
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum SessionSkillsAction {
+    Select { skill_ids: Vec<String> },
+    Enable { id: String, enabled: bool },
+}
+
+async fn session_skills_action(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(session_id): Path<String>,
+    Json(action): Json<SessionSkillsAction>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    match action {
+        SessionSkillsAction::Select { skill_ids } => {
+            let saved = crate::runner::agent_configure_skills(
+                app.clone(),
+                app.state::<crate::runner::AgentState>(),
+                session_id,
+                skill_ids,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!({"ok": true, "selected": saved})))
+        }
+        SessionSkillsAction::Enable { id, enabled } => {
+            crate::skills::skills_enable(app.state::<crate::skills::SkillState>(), id, enabled)
+                .map_err(bad)?;
+            let installed = crate::skills::skills_list(app.state::<crate::skills::SkillState>());
+            Ok(Json(json!({"ok": true, "installed": installed})))
+        }
+    }
+}
+
+async fn swarm_enable(State(state): State<WebState>, headers: HeaderMap) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let current = crate::tool_bridge::agent_tools_status(app.clone());
+    let mut perms: crate::tool_bridge::Permissions =
+        serde_json::from_value(current["permissions"].clone()).unwrap_or_default();
+    if !perms.enabled || !perms.swarm {
+        perms.enabled = true;
+        perms.swarm = true;
+        let updated = crate::tool_bridge::agent_tools_configure(app, perms).map_err(bad)?;
+        return Ok(Json(updated));
+    }
+    Ok(Json(current))
+}
+
+async fn updates_get(State(state): State<WebState>, headers: HeaderMap) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let status = crate::updates::updates_status(app.state::<crate::updates::UpdateState>());
+    Ok(Json(json!(status)))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum UpdatesAction {
+    Check {},
+    Download {},
+    Install {},
+}
+
+async fn updates_action(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Json(action): Json<UpdatesAction>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    match action {
+        UpdatesAction::Check {} => {
+            let status = crate::updates::updates_check(app).await.map_err(bad)?;
+            Ok(Json(json!(status)))
+        }
+        UpdatesAction::Download {} => {
+            let status = crate::updates::updates_download(app).await.map_err(bad)?;
+            Ok(Json(json!(status)))
+        }
+        UpdatesAction::Install {} => {
+            crate::updates::updates_install(app).await.map_err(bad)?;
+            Ok(Json(json!({"ok": true, "restarting": true})))
+        }
+    }
+}
+
 async fn events(State(state): State<WebState>, headers: HeaderMap) -> Result<Response, ApiError> {
     authenticate(&state, &headers, false)?;
     let mut receiver = state.core.changes.subscribe();
@@ -2693,7 +3009,7 @@ mod tests {
             StatusCode::UNPROCESSABLE_ENTITY
         );
         assert_eq!(
-            router(state)
+            router(state.clone())
                 .oneshot(request(
                     "/api/sessions/one/close",
                     Some(&token),
@@ -2703,6 +3019,62 @@ mod tests {
                 .unwrap()
                 .status(),
             StatusCode::FORBIDDEN
+        );
+        for (path, payload, expected) in [
+            (
+                "/api/sessions/one/git/action",
+                json!({"action":"stage_all"}),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "/api/sessions/one/git/action",
+                json!({"action":"stage_all","extra":true}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "/api/sessions/one/terminal",
+                json!({"action":"open"}),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "/api/sessions/one/terminal",
+                json!({"action":"write","data":"ls","extra":1}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                "/api/sessions/one/skills",
+                json!({"action":"select","skill_ids":[]}),
+                StatusCode::FORBIDDEN,
+            ),
+            ("/api/swarm/enable", json!({}), StatusCode::FORBIDDEN),
+            (
+                "/api/updates",
+                json!({"action":"check"}),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                "/api/updates",
+                json!({"action":"check","extra":1}),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+        ] {
+            assert_eq!(
+                router(state.clone())
+                    .oneshot(request(path, Some(&token), Some(payload)))
+                    .await
+                    .unwrap()
+                    .status(),
+                expected,
+                "failed security check for {path}"
+            );
+        }
+        assert_eq!(
+            router(state)
+                .oneshot(request("/api/updates", None, None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
         );
     }
     #[tokio::test]

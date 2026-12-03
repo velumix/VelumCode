@@ -1888,6 +1888,15 @@ pub fn agent_configure_skills(
     Ok(skill_ids)
 }
 
+pub fn session_skill_ids(state: &AgentState, tab_id: &str) -> Vec<String> {
+    let Ok(sessions) = state.sessions.lock() else {
+        return Vec::new();
+    };
+    configuration_target(&sessions, tab_id, false)
+        .map(|(_, session)| session.skill_ids.lock().unwrap().clone())
+        .unwrap_or_default()
+}
+
 /// Run one prompt against the tab's provider and conversation.
 /// When `yolo` is set, `--yolo` disables approval and sandboxing for the turn.
 /// Pending messages are shared by desktop and phone and run in submission order.
