@@ -1,10 +1,11 @@
 //! Tailscale HTTPS and authorized USB forwarding use separate loopback listeners.
 //! HTTP clients have a deliberately small API and never receive Tauri IPC access.
 use crate::{
+    lan,
     remote_auth::{self, Auth, Device, Pending, Saved},
     runner,
     session_log::SessionLog,
-    tailscale, usb,
+    tailscale, tunnel, usb,
 };
 use axum::{
     body::Body,
@@ -31,10 +32,65 @@ use tokio::sync::{oneshot, watch};
 
 const COOKIE: &str = "__Host-muse";
 const USB_COOKIE: &str = "muse-usb";
+const LAN_COOKIE: &str = "muse-lan";
+const TUNNEL_COOKIE: &str = "__Host-velum-tunnel";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transport {
+    Tailscale,
+    Usb,
+    Lan,
+    Tunnel,
+}
+
+impl Transport {
+    fn of_device(device: &Device) -> Self {
+        if device.usb {
+            Self::Usb
+        } else if device.lan {
+            Self::Lan
+        } else if device.tunnel {
+            Self::Tunnel
+        } else {
+            Self::Tailscale
+        }
+    }
+    fn of_pairing(pair: &remote_auth::Pairing) -> Self {
+        if pair.usb {
+            Self::Usb
+        } else if pair.lan {
+            Self::Lan
+        } else if pair.tunnel {
+            Self::Tunnel
+        } else {
+            Self::Tailscale
+        }
+    }
+    fn cookie_name(self) -> &'static str {
+        match self {
+            Self::Tailscale => COOKIE,
+            Self::Usb => USB_COOKIE,
+            Self::Lan => LAN_COOKIE,
+            Self::Tunnel => TUNNEL_COOKIE,
+        }
+    }
+}
 
 struct UsbLink {
     device: usb::Device,
     _stop: oneshot::Sender<()>,
+}
+
+struct LanLink {
+    ip: std::net::Ipv4Addr,
+    origin: String,
+    _stop: oneshot::Sender<()>,
+}
+
+struct TunnelLink {
+    origin: String,
+    _stop: oneshot::Sender<()>,
+    process: Option<tokio::process::Child>,
 }
 
 struct Inner {
@@ -46,6 +102,13 @@ struct Inner {
     error: Option<String>,
     usb: Option<UsbLink>,
     usb_paused: bool,
+    lan: Option<LanLink>,
+    lan_status: lan::Status,
+    lan_error: Option<String>,
+    tunnel: Option<TunnelLink>,
+    tunnel_status: tunnel::Status,
+    tunnel_error: Option<String>,
+    pushed_tunnel: Option<(String, String)>,
 }
 
 pub struct Core {
@@ -60,24 +123,28 @@ pub struct RemoteState(Arc<Core>);
 struct WebState {
     core: Arc<Core>,
     app: Option<AppHandle>,
-    usb: bool,
+    transport: Transport,
 }
 
 impl WebState {
     fn origin(&self, inner: &Inner) -> Option<String> {
-        if self.usb {
-            inner.usb.as_ref().map(|_| usb::ORIGIN.into())
-        } else {
-            inner.origin.clone()
+        match self.transport {
+            Transport::Tailscale => inner.origin.clone(),
+            Transport::Usb => inner.usb.as_ref().map(|_| usb::ORIGIN.into()),
+            Transport::Lan => inner.lan.as_ref().map(|link| link.origin.clone()),
+            Transport::Tunnel => inner.tunnel.as_ref().map(|link| link.origin.clone()),
         }
     }
     fn cookie(&self, token: &str, age: u64) -> String {
-        let (name, secure) = if self.usb {
-            (USB_COOKIE, "")
+        let secure = if matches!(self.transport, Transport::Tailscale | Transport::Tunnel) {
+            " Secure;"
         } else {
-            (COOKIE, " Secure;")
+            ""
         };
-        format!("{name}={token}; Path=/; HttpOnly;{secure} SameSite=Strict; Max-Age={age}")
+        format!(
+            "{}={token}; Path=/; HttpOnly;{secure} SameSite=Strict; Max-Age={age}",
+            self.transport.cookie_name()
+        )
     }
 }
 
@@ -90,6 +157,14 @@ pub struct Status {
     pending: Option<Pending>,
     error: Option<String>,
     usb: Option<usb::Device>,
+    lan_enabled: bool,
+    lan_url: Option<String>,
+    lan_error: Option<String>,
+    lan: lan::Status,
+    tunnel_enabled: bool,
+    tunnel_url: Option<String>,
+    tunnel_error: Option<String>,
+    tunnel: tunnel::Status,
 }
 
 type ApiResult = Result<Json<Value>, ApiError>;
@@ -126,6 +201,14 @@ fn status(core: &Core) -> Status {
         pending: inner.auth.pending(remote_auth::now()),
         error: inner.error.clone(),
         usb: inner.usb.as_ref().map(|link| link.device.clone()),
+        lan_enabled: inner.lan.is_some(),
+        lan_url: inner.lan.as_ref().map(|link| link.origin.clone()),
+        lan_error: inner.lan_error.clone(),
+        lan: inner.lan_status.clone(),
+        tunnel_enabled: inner.tunnel.is_some(),
+        tunnel_url: inner.tunnel.as_ref().map(|link| link.origin.clone()),
+        tunnel_error: inner.tunnel_error.clone(),
+        tunnel: inner.tunnel_status.clone(),
     }
 }
 
@@ -159,6 +242,8 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|data| serde_json::from_slice(&data).ok())
         .unwrap_or_default();
     let resume = saved.enabled;
+    let resume_lan = saved.lan_enabled;
+    let resume_tunnel = saved.tunnel_enabled;
     let (changes, _) = watch::channel(0);
     let core = Arc::new(Core {
         inner: Mutex::new(Inner {
@@ -170,6 +255,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             error: None,
             usb: None,
             usb_paused: false,
+            lan: None,
+            lan_status: lan::status(),
+            lan_error: None,
+            tunnel: None,
+            tunnel_status: tunnel::status(),
+            tunnel_error: None,
+            pushed_tunnel: None,
         }),
         changes,
         operation: tokio::sync::Mutex::new(()),
@@ -178,7 +270,13 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(RemoteState(core));
     let handle = app.handle().clone();
     tauri::async_runtime::spawn(async move {
+        if resume_tunnel {
+            let _ = remote_tunnel_enable(handle.clone(), true).await;
+        }
         maintain_usb(&handle).await;
+        if resume_lan {
+            let _ = remote_lan_enable(handle.clone(), true).await;
+        }
         if resume {
             let _ = remote_enable(handle.clone(), true).await;
         } else {
@@ -206,7 +304,24 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 core.inner.lock().unwrap().error = Some("Tailscale disconnected. Check its connection, then enable remote access again.".into());
                 let _ = remote_check_tailscale(handle.clone()).await;
             }
+            let tunnel_stopped = core
+                .inner
+                .lock()
+                .unwrap()
+                .tunnel
+                .as_mut()
+                .and_then(|link| link.process.as_mut())
+                .is_some_and(|child| child.try_wait().map_or(true, |exit| exit.is_some()));
+            if tunnel_stopped {
+                shutdown_tunnel(core);
+                core.inner.lock().unwrap().tunnel_error = Some(
+                    "Anywhere tunnel disconnected. Check your internet connection and turn it back on."
+                        .into(),
+                );
+                publish(&handle, core);
+            }
             maintain_usb(&handle).await;
+            maintain_lan(&handle).await;
         }
     });
     Ok(())
@@ -226,7 +341,12 @@ fn shutdown_tailscale(app: &AppHandle) {
     if let Some(state) = app.try_state::<RemoteState>() {
         let mut inner = state.0.inner.lock().unwrap();
         inner.origin = None;
-        if inner.auth.pairing.as_ref().is_some_and(|pair| !pair.usb) {
+        if inner
+            .auth
+            .pairing
+            .as_ref()
+            .is_some_and(|pair| Transport::of_pairing(pair) == Transport::Tailscale)
+        {
             inner.auth.pairing = None;
         }
         if let Some(server) = inner.server.take() {
@@ -239,9 +359,46 @@ fn shutdown_tailscale(app: &AppHandle) {
     }
 }
 
+fn shutdown_lan(core: &Core) {
+    let mut inner = core.inner.lock().unwrap();
+    if inner
+        .auth
+        .pairing
+        .as_ref()
+        .is_some_and(|pair| Transport::of_pairing(pair) == Transport::Lan)
+    {
+        inner.auth.pairing = None;
+    }
+    inner.lan = None;
+    core.notify();
+}
+
+fn shutdown_tunnel(core: &Core) {
+    let mut inner = core.inner.lock().unwrap();
+    if inner
+        .auth
+        .pairing
+        .as_ref()
+        .is_some_and(|pair| Transport::of_pairing(pair) == Transport::Tunnel)
+    {
+        inner.auth.pairing = None;
+    }
+    if let Some(mut link) = inner.tunnel.take() {
+        if let Some(mut child) = link.process.take() {
+            let _ = child.start_kill();
+        }
+    }
+    core.notify();
+}
+
 fn take_usb(core: &Core) -> Option<usb::Device> {
     let mut inner = core.inner.lock().unwrap();
-    if inner.auth.pairing.as_ref().is_some_and(|pair| pair.usb) {
+    if inner
+        .auth
+        .pairing
+        .as_ref()
+        .is_some_and(|pair| Transport::of_pairing(pair) == Transport::Usb)
+    {
         inner.auth.pairing = None;
     }
     inner.usb.take().map(|link| link.device)
@@ -250,6 +407,8 @@ fn take_usb(core: &Core) -> Option<usb::Device> {
 pub fn shutdown(app: &AppHandle) {
     shutdown_tailscale(app);
     if let Some(state) = app.try_state::<RemoteState>() {
+        shutdown_lan(&state.0);
+        shutdown_tunnel(&state.0);
         if let Some(device) = take_usb(&state.0) {
             tauri::async_runtime::spawn(async move {
                 usb::disconnect(&device.serial).await;
@@ -281,7 +440,7 @@ async fn start_usb_listener(
     let web = WebState {
         core: core.clone(),
         app: Some(app.clone()),
-        usb: true,
+        transport: Transport::Usb,
     };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -306,21 +465,57 @@ async fn maintain_usb(app: &AppHandle) {
     let Ok(_operation) = core.operation.try_lock() else {
         return;
     };
-    let (current, has_paired_usb, paused) = {
+    let (current, has_paired_usb, paused, tunnel_origin, already_pushed, has_paired_tunnel) = {
         let inner = core.inner.lock().unwrap();
         let now = remote_auth::now();
-        let paired = inner
+        let paired_usb = inner
             .auth
             .saved
             .devices
             .iter()
             .any(|d| d.usb && d.expires_at > now);
+        let paired_tunnel = inner
+            .auth
+            .saved
+            .devices
+            .iter()
+            .any(|d| d.tunnel && d.expires_at > now);
         (
             inner.usb.as_ref().map(|link| link.device.clone()),
-            paired,
+            paired_usb,
             inner.usb_paused,
+            inner.tunnel.as_ref().map(|link| link.origin.clone()),
+            inner.pushed_tunnel.clone(),
+            paired_tunnel,
         )
     };
+    if let Some(origin) = tunnel_origin {
+        if (has_paired_tunnel || has_paired_usb) && !paused && usb::executable().is_some() {
+            if let Ok(attached) = usb::devices().await {
+                for device in attached.into_iter().filter(|d| d.authorized) {
+                    if already_pushed
+                        .as_ref()
+                        .is_some_and(|(s, o)| s == &device.serial && o == &origin)
+                    {
+                        continue;
+                    }
+                    if let Ok(Some(package)) = usb::find_installed_package(&device.serial).await {
+                        let url = {
+                            let mut inner = core.inner.lock().unwrap();
+                            let (token, _) = inner.auth.invite(remote_auth::now());
+                            inner.auth.pairing.as_mut().unwrap().tunnel = true;
+                            inner.pushed_tunnel = Some((device.serial.clone(), origin.clone()));
+                            format!("{origin}/#pair={token}")
+                        };
+                        if usb::open(&device.serial, package, &url).await.is_ok() {
+                            publish(app, &core);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
     if let Some(device) = current {
         let Ok(attached) = usb::devices().await else {
             return;
@@ -408,6 +603,365 @@ pub async fn remote_usb_connect(app: AppHandle, serial: String) -> Result<Status
     Ok(status(&core))
 }
 
+async fn ensure_lan_locked(app: &AppHandle, core: &Arc<Core>) -> Result<String, String> {
+    let ip = lan::local_ipv4().ok_or_else(|| {
+        let info = lan::status();
+        core.inner.lock().unwrap().lan_status = info.clone();
+        info.message
+    })?;
+    if let Some(origin) = core
+        .inner
+        .lock()
+        .unwrap()
+        .lan
+        .as_ref()
+        .filter(|link| link.ip == ip)
+        .map(|link| link.origin.clone())
+    {
+        return Ok(origin);
+    }
+    shutdown_lan(core);
+    if let Err(error) = start_lan_listener(app, core, ip).await {
+        core.inner.lock().unwrap().lan_error = Some(error.clone());
+        publish(app, core);
+        return Err(error);
+    }
+    {
+        let mut inner = core.inner.lock().unwrap();
+        inner.auth.saved.lan_enabled = true;
+        if let Err(error) = core.persist(&inner.auth.saved) {
+            inner.auth.saved.lan_enabled = false;
+            drop(inner);
+            shutdown_lan(core);
+            publish(app, core);
+            return Err(error);
+        }
+    }
+    Ok(lan::origin(ip))
+}
+
+#[tauri::command]
+pub async fn remote_usb_pair_lan(app: AppHandle, serial: String) -> Result<Status, String> {
+    let core = app.state::<RemoteState>().0.clone();
+    let _operation = core.operation.lock().await;
+    let (_device, package) = usb::require_phone(&serial).await?;
+    let origin = ensure_lan_locked(&app, &core).await?;
+    // Hand off from USB-only loopback to Wi-Fi so unplugging USB keeps working seamlessly.
+    core.inner.lock().unwrap().usb_paused = true;
+    if let Some(prev) = take_usb(&core) {
+        usb::disconnect(&prev.serial).await;
+    } else {
+        usb::disconnect(&serial).await;
+    }
+    let url = {
+        let mut inner = core.inner.lock().unwrap();
+        let (token, _) = inner.auth.invite(remote_auth::now());
+        inner.auth.pairing.as_mut().unwrap().lan = true;
+        format!("{origin}/#pair={token}")
+    };
+    if let Err(error) = usb::open(&serial, package, &url).await {
+        publish(&app, &core);
+        return Err(error);
+    }
+    publish(&app, &core);
+    Ok(status(&core))
+}
+
+#[tauri::command]
+pub async fn remote_usb_pair_anywhere(app: AppHandle, serial: String) -> Result<Status, String> {
+    let core = app.state::<RemoteState>().0.clone();
+    let _operation = core.operation.lock().await;
+    core.inner.lock().unwrap().usb_paused = false;
+    let (_device, package) = usb::require_phone(&serial).await?;
+    let origin = ensure_tunnel_locked(&app, &core).await?;
+    let url = {
+        let mut inner = core.inner.lock().unwrap();
+        let (token, _) = inner.auth.invite(remote_auth::now());
+        inner.auth.pairing.as_mut().unwrap().tunnel = true;
+        inner.pushed_tunnel = Some((serial.clone(), origin.clone()));
+        format!("{origin}/#pair={token}")
+    };
+    if let Err(error) = usb::open(&serial, package, &url).await {
+        let mut inner = core.inner.lock().unwrap();
+        inner.pushed_tunnel = None;
+        drop(inner);
+        publish(&app, &core);
+        return Err(error);
+    }
+    publish(&app, &core);
+    Ok(status(&core))
+}
+
+async fn start_lan_listener(
+    app: &AppHandle,
+    core: &Arc<Core>,
+    ip: std::net::Ipv4Addr,
+) -> Result<(), String> {
+    if app.asset_resolver().get("remote.html".into()).is_none() {
+        return Err("Build the phone interface and restart VelumCode.".into());
+    }
+    let listener = tokio::net::TcpListener::bind((ip, lan::PORT))
+        .await
+        .map_err(|_| {
+            "Local network port 43828 is in use. Close the other app using that port and try again."
+        })?;
+    let origin = lan::origin(ip);
+    let (stop, stopped) = oneshot::channel();
+    {
+        let mut inner = core.inner.lock().unwrap();
+        inner.lan = Some(LanLink {
+            ip,
+            origin,
+            _stop: stop,
+        });
+        inner.lan_status = lan::status();
+        inner.lan_error = None;
+    }
+    let web = WebState {
+        core: core.clone(),
+        app: Some(app.clone()),
+        transport: Transport::Lan,
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = axum::serve(listener, router(web))
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+        {
+            let core = &handle.state::<RemoteState>().0;
+            shutdown_lan(core);
+            core.inner.lock().unwrap().lan_error = Some(format!("Local network stopped: {error}"));
+            publish(&handle, core);
+        }
+    });
+    Ok(())
+}
+
+async fn maintain_lan(app: &AppHandle) {
+    let Some(state) = app.try_state::<RemoteState>() else {
+        return;
+    };
+    let core = state.0.clone();
+    let Ok(_operation) = core.operation.try_lock() else {
+        return;
+    };
+    let (want, current_ip) = {
+        let inner = core.inner.lock().unwrap();
+        (
+            inner.auth.saved.lan_enabled,
+            inner.lan.as_ref().map(|link| link.ip),
+        )
+    };
+    let detected = lan::local_ipv4();
+    if !want {
+        let fresh = lan::status();
+        let changed = {
+            let mut inner = core.inner.lock().unwrap();
+            let diff = inner.lan_status.ip != fresh.ip;
+            inner.lan_status = fresh;
+            diff
+        };
+        if changed {
+            publish(app, &core);
+        }
+        return;
+    }
+    if current_ip == detected && detected.is_some() {
+        return;
+    }
+    shutdown_lan(&core);
+    if let Some(ip) = detected {
+        if let Err(error) = start_lan_listener(app, &core, ip).await {
+            core.inner.lock().unwrap().lan_error = Some(error);
+        }
+    } else {
+        let mut inner = core.inner.lock().unwrap();
+        inner.lan_status = lan::status();
+        inner.lan_error = Some("Local Wi-Fi disconnected. Reconnect to your network.".into());
+    }
+    publish(app, &core);
+}
+
+#[tauri::command]
+pub fn remote_lan_check(app: AppHandle) -> Status {
+    let core = &app.state::<RemoteState>().0;
+    core.inner.lock().unwrap().lan_status = lan::status();
+    publish(&app, core);
+    status(core)
+}
+
+#[tauri::command]
+pub async fn remote_lan_enable(app: AppHandle, enabled: bool) -> Result<Status, String> {
+    let core = app.state::<RemoteState>().0.clone();
+    let _operation = core.operation.lock().await;
+    if !enabled {
+        shutdown_lan(&core);
+        let mut inner = core.inner.lock().unwrap();
+        inner.auth.saved.lan_enabled = false;
+        inner.lan_error = None;
+        inner.lan_status = lan::status();
+        core.persist(&inner.auth.saved)?;
+        drop(inner);
+        publish(&app, &core);
+        return Ok(status(&core));
+    }
+    ensure_lan_locked(&app, &core).await?;
+    publish(&app, &core);
+    Ok(status(&core))
+}
+
+#[tauri::command]
+pub fn remote_lan_pair(app: AppHandle) -> Result<Invitation, String> {
+    let core = &app.state::<RemoteState>().0;
+    let mut inner = core.inner.lock().unwrap();
+    let origin = inner
+        .lan
+        .as_ref()
+        .map(|link| link.origin.clone())
+        .ok_or("Enable local Wi-Fi access first.")?;
+    let (token, code) = inner.auth.invite(remote_auth::now());
+    inner.auth.pairing.as_mut().unwrap().lan = true;
+    let url = format!("{origin}/#pair={token}");
+    let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| e.to_string())?;
+    let svg = qr
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(256, 256)
+        .build();
+    let invitation = Invitation {
+        url,
+        svg,
+        code,
+        expires_at: remote_auth::now() + remote_auth::PAIR_SECONDS,
+    };
+    drop(inner);
+    publish(&app, core);
+    Ok(invitation)
+}
+
+async fn ensure_tunnel_locked(app: &AppHandle, core: &Arc<Core>) -> Result<String, String> {
+    if let Some(origin) = core
+        .inner
+        .lock()
+        .unwrap()
+        .tunnel
+        .as_ref()
+        .map(|link| link.origin.clone())
+    {
+        return Ok(origin);
+    }
+    if app.asset_resolver().get("remote.html".into()).is_none() {
+        return Err(
+            "The phone interface is missing. Build the frontend and restart VelumCode.".into(),
+        );
+    }
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let (child, origin) = match tunnel::start(port).await {
+        Ok(ok) => ok,
+        Err(error) => {
+            let mut inner = core.inner.lock().unwrap();
+            inner.tunnel_status = tunnel::status();
+            inner.tunnel_error = Some(error.clone());
+            drop(inner);
+            publish(app, core);
+            return Err(error);
+        }
+    };
+    let (stop, stopped) = oneshot::channel();
+    {
+        let mut inner = core.inner.lock().unwrap();
+        inner.auth.saved.tunnel_enabled = true;
+        if let Err(error) = core.persist(&inner.auth.saved) {
+            inner.auth.saved.tunnel_enabled = false;
+            drop(inner);
+            let mut child = child;
+            let _ = child.start_kill();
+            return Err(error);
+        }
+        inner.tunnel = Some(TunnelLink {
+            origin: origin.clone(),
+            _stop: stop,
+            process: Some(child),
+        });
+        inner.tunnel_status = tunnel::status();
+        inner.tunnel_error = None;
+    }
+    let web = WebState {
+        core: core.clone(),
+        app: Some(app.clone()),
+        transport: Transport::Tunnel,
+    };
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = axum::serve(listener, router(web))
+            .with_graceful_shutdown(async {
+                let _ = stopped.await;
+            })
+            .await
+        {
+            let core = &handle.state::<RemoteState>().0;
+            shutdown_tunnel(core);
+            core.inner.lock().unwrap().tunnel_error =
+                Some(format!("Anywhere tunnel stopped: {error}"));
+            publish(&handle, core);
+        }
+    });
+    Ok(origin)
+}
+
+#[tauri::command]
+pub async fn remote_tunnel_enable(app: AppHandle, enabled: bool) -> Result<Status, String> {
+    let core = app.state::<RemoteState>().0.clone();
+    let _operation = core.operation.lock().await;
+    if !enabled {
+        shutdown_tunnel(&core);
+        let mut inner = core.inner.lock().unwrap();
+        inner.auth.saved.tunnel_enabled = false;
+        inner.tunnel_error = None;
+        inner.pushed_tunnel = None;
+        inner.tunnel_status = tunnel::status();
+        core.persist(&inner.auth.saved)?;
+        drop(inner);
+        publish(&app, &core);
+        return Ok(status(&core));
+    }
+    ensure_tunnel_locked(&app, &core).await?;
+    publish(&app, &core);
+    Ok(status(&core))
+}
+
+#[tauri::command]
+pub fn remote_tunnel_pair(app: AppHandle) -> Result<Invitation, String> {
+    let core = &app.state::<RemoteState>().0;
+    let mut inner = core.inner.lock().unwrap();
+    let origin = inner
+        .tunnel
+        .as_ref()
+        .map(|link| link.origin.clone())
+        .ok_or("Enable Anywhere access first.")?;
+    let (token, code) = inner.auth.invite(remote_auth::now());
+    inner.auth.pairing.as_mut().unwrap().tunnel = true;
+    let url = format!("{origin}/#pair={token}");
+    let qr = qrcode::QrCode::new(url.as_bytes()).map_err(|e| e.to_string())?;
+    let svg = qr
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(256, 256)
+        .build();
+    let invitation = Invitation {
+        url,
+        svg,
+        code,
+        expires_at: remote_auth::now() + remote_auth::PAIR_SECONDS,
+    };
+    drop(inner);
+    publish(&app, core);
+    Ok(invitation)
+}
+
 #[tauri::command]
 pub fn remote_status(state: tauri::State<RemoteState>) -> Status {
     status(&state.0)
@@ -490,7 +1044,7 @@ async fn start(app: &AppHandle, core: &Arc<Core>) -> Result<(), String> {
     let web = WebState {
         core: core.clone(),
         app: Some(app.clone()),
-        usb: false,
+        transport: Transport::Tailscale,
     };
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -646,7 +1200,7 @@ async fn boundary(
     response
 }
 
-fn credential(headers: &HeaderMap, usb: bool) -> Option<&str> {
+fn credential(headers: &HeaderMap, transport: Transport) -> Option<&str> {
     headers
         .get("cookie")?
         .to_str()
@@ -654,7 +1208,7 @@ fn credential(headers: &HeaderMap, usb: bool) -> Option<&str> {
         .split(';')
         .find_map(|part| {
             let (name, value) = part.trim().split_once('=')?;
-            (name == if usb { USB_COOKIE } else { COOKIE }).then_some(value)
+            (name == transport.cookie_name()).then_some(value)
         })
 }
 fn authenticate(state: &WebState, headers: &HeaderMap, control: bool) -> Result<Device, ApiError> {
@@ -665,10 +1219,10 @@ fn authenticate(state: &WebState, headers: &HeaderMap, control: bool) -> Result<
     let device = inner
         .auth
         .authenticate(
-            credential(headers, state.usb).unwrap_or_default(),
+            credential(headers, state.transport).unwrap_or_default(),
             remote_auth::now(),
         )
-        .filter(|device| device.usb == state.usb)
+        .filter(|device| Transport::of_device(device) == state.transport)
         .ok_or_else(unauthorized)?;
     if control && !device.control {
         return Err(ApiError(
@@ -681,8 +1235,19 @@ fn authenticate(state: &WebState, headers: &HeaderMap, control: bool) -> Result<
 
 async fn me(State(state): State<WebState>, headers: HeaderMap) -> ApiResult {
     let device = authenticate(&state, &headers, false)?;
+    let computer = {
+        let inner = state.core.inner.lock().unwrap();
+        match state.transport {
+            Transport::Lan => inner.lan.as_ref().map(|link| link.ip.to_string()),
+            Transport::Tunnel => inner
+                .tunnel
+                .as_ref()
+                .and_then(|link| link.origin.strip_prefix("https://").map(str::to_owned)),
+            _ => inner.tailscale.hostname.clone(),
+        }
+    };
     Ok(Json(
-        json!({"device": device.public(), "computer": state.core.inner.lock().unwrap().tailscale.hostname}),
+        json!({"device": device.public(), "computer": computer}),
     ))
 }
 
@@ -701,7 +1266,7 @@ async fn claim(State(state): State<WebState>, Json(body): Json<Claim>) -> ApiRes
         .auth
         .pairing
         .as_ref()
-        .is_some_and(|pair| pair.usb == state.usb)
+        .is_some_and(|pair| Transport::of_pairing(pair) == state.transport)
     {
         return Err(bad(
             "Start pairing again using this connection on your desktop.",
@@ -739,7 +1304,7 @@ async fn finish(
         .auth
         .pairing
         .as_ref()
-        .is_some_and(|pair| pair.usb == state.usb)
+        .is_some_and(|pair| Transport::of_pairing(pair) == state.transport)
     {
         return Err(bad(
             "Start pairing again using this connection on your desktop.",
@@ -1234,11 +1799,15 @@ mod tests {
         let token = remote_auth::secret();
         let saved = Saved {
             enabled: true,
+            lan_enabled: false,
+            tunnel_enabled: false,
             devices: vec![Device {
                 id: "phone".into(),
                 name: "Test phone".into(),
                 control,
                 usb: false,
+                lan: false,
+                tunnel: false,
                 credential_hash: remote_auth::hash(&token),
                 created_at: remote_auth::now(),
                 expires_at: remote_auth::now() + 60,
@@ -1255,6 +1824,13 @@ mod tests {
                 error: None,
                 usb: None,
                 usb_paused: false,
+                lan: None,
+                lan_status: lan::Status::default(),
+                lan_error: None,
+                tunnel: None,
+                tunnel_status: tunnel::Status::default(),
+                tunnel_error: None,
+                pushed_tunnel: None,
             }),
             changes,
             operation: tokio::sync::Mutex::new(()),
@@ -1265,7 +1841,7 @@ mod tests {
             WebState {
                 core,
                 app: None,
-                usb: false,
+                transport: Transport::Tailscale,
             },
             token,
         )
@@ -1756,7 +2332,7 @@ mod tests {
     async fn usb_pairing_requires_approval_and_credentials_cannot_cross_transports() {
         let (tailnet, tail_token) = fixture(true);
         let mut cable = tailnet.clone();
-        cable.usb = true;
+        cable.transport = Transport::Usb;
         let (stop, _stopped) = oneshot::channel();
         let claim_token = remote_auth::secret();
         let (invitation, code) = {
@@ -1882,6 +2458,242 @@ mod tests {
         assert_eq!(
             router(cable)
                 .oneshot(usb_request("/api/me", Some(usb_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    fn lan_request(path: &str, token: Option<&str>, body: Option<Value>) -> Request<Body> {
+        let mut req = request(path, None, body);
+        req.headers_mut()
+            .insert("host", HeaderValue::from_static("10.0.0.160:43828"));
+        if req.method() == Method::POST {
+            req.headers_mut().insert(
+                "origin",
+                HeaderValue::from_static("http://10.0.0.160:43828"),
+            );
+        }
+        if let Some(token) = token {
+            req.headers_mut().insert(
+                "cookie",
+                HeaderValue::from_str(&format!("{LAN_COOKIE}={token}")).unwrap(),
+            );
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn lan_pairing_and_credentials_are_isolated_from_tailscale_and_usb() {
+        let (tailnet, tail_token) = fixture(true);
+        let mut lan_state = tailnet.clone();
+        lan_state.transport = Transport::Lan;
+        let (stop, _stopped) = oneshot::channel();
+        let claim_token = remote_auth::secret();
+        let (invitation, code) = {
+            let mut inner = lan_state.core.inner.lock().unwrap();
+            let ip = std::net::Ipv4Addr::new(10, 0, 0, 160);
+            inner.lan = Some(LanLink {
+                ip,
+                origin: lan::origin(ip),
+                _stop: stop,
+            });
+            let invitation = inner.auth.invite(remote_auth::now());
+            inner.auth.pairing.as_mut().unwrap().lan = true;
+            invitation
+        };
+        let claim_body =
+            json!({"invitation": invitation, "claim": claim_token, "name": "Wi-Fi phone"});
+        assert_eq!(
+            router(tailnet.clone())
+                .oneshot(request("/api/pair/claim", None, Some(claim_body.clone())))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            router(lan_state.clone())
+                .oneshot(lan_request("/api/pair/claim", None, Some(claim_body)))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        lan_state
+            .core
+            .inner
+            .lock()
+            .unwrap()
+            .auth
+            .approve(&code, true, remote_auth::now())
+            .unwrap();
+        let paired = router(lan_state.clone())
+            .oneshot(lan_request(
+                "/api/pair/finish",
+                None,
+                Some(json!({"claim": claim_token})),
+            ))
+            .await
+            .unwrap();
+        let cookie = paired.headers()["set-cookie"].to_str().unwrap();
+        assert!(cookie.starts_with("muse-lan="));
+        assert!(cookie.contains("HttpOnly; SameSite=Strict"));
+        let lan_token = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        assert_eq!(
+            router(lan_state.clone())
+                .oneshot(lan_request("/api/me", Some(lan_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            router(tailnet)
+                .oneshot(request("/api/me", Some(lan_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router(lan_state.clone())
+                .oneshot(lan_request("/api/me", Some(&tail_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        shutdown_lan(&lan_state.core);
+        assert_eq!(
+            router(lan_state)
+                .oneshot(lan_request("/api/me", Some(lan_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+
+    fn tunnel_request(
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> axum::http::Request<Body> {
+        let mut req = if let Some(body) = body {
+            axum::http::Request::builder()
+                .method(Method::POST)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("origin", "https://quiet-river.trycloudflare.com")
+                .header("x-muse-request", "1")
+                .body(Body::from(body.to_string()))
+                .unwrap()
+        } else {
+            axum::http::Request::builder()
+                .method(Method::GET)
+                .uri(path)
+                .body(Body::empty())
+                .unwrap()
+        };
+        req.headers_mut().insert(
+            "host",
+            HeaderValue::from_static("quiet-river.trycloudflare.com"),
+        );
+        if let Some(token) = token {
+            req.headers_mut().insert(
+                "cookie",
+                HeaderValue::from_str(&format!("{TUNNEL_COOKIE}={token}")).unwrap(),
+            );
+        }
+        req
+    }
+
+    #[tokio::test]
+    async fn tunnel_pairing_and_credentials_are_isolated_from_other_transports() {
+        let (tailnet, tail_token) = fixture(true);
+        let mut tunnel_state = tailnet.clone();
+        tunnel_state.transport = Transport::Tunnel;
+        let (stop, _stopped) = oneshot::channel();
+        let claim_token = remote_auth::secret();
+        let (invitation, code) = {
+            let mut inner = tunnel_state.core.inner.lock().unwrap();
+            inner.tunnel = Some(TunnelLink {
+                origin: "https://quiet-river.trycloudflare.com".into(),
+                _stop: stop,
+                process: None,
+            });
+            let invitation = inner.auth.invite(remote_auth::now());
+            inner.auth.pairing.as_mut().unwrap().tunnel = true;
+            invitation
+        };
+        let claim_body =
+            json!({"invitation": invitation, "claim": claim_token, "name": "Phone on 5G"});
+        assert_eq!(
+            router(tailnet.clone())
+                .oneshot(request("/api/pair/claim", None, Some(claim_body.clone())))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            router(tunnel_state.clone())
+                .oneshot(tunnel_request("/api/pair/claim", None, Some(claim_body)))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        tunnel_state
+            .core
+            .inner
+            .lock()
+            .unwrap()
+            .auth
+            .approve(&code, true, remote_auth::now())
+            .unwrap();
+        let paired = router(tunnel_state.clone())
+            .oneshot(tunnel_request(
+                "/api/pair/finish",
+                None,
+                Some(json!({"claim": claim_token})),
+            ))
+            .await
+            .unwrap();
+        let cookie = paired.headers()["set-cookie"].to_str().unwrap();
+        assert!(cookie.starts_with("__Host-velum-tunnel="));
+        assert!(cookie.contains("HttpOnly; Secure; SameSite=Strict"));
+        let tunnel_token = cookie.split(';').next().unwrap().split_once('=').unwrap().1;
+        assert_eq!(
+            router(tunnel_state.clone())
+                .oneshot(tunnel_request("/api/me", Some(tunnel_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            router(tailnet)
+                .oneshot(request("/api/me", Some(tunnel_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router(tunnel_state.clone())
+                .oneshot(tunnel_request("/api/me", Some(&tail_token), None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        shutdown_tunnel(&tunnel_state.core);
+        assert_eq!(
+            router(tunnel_state)
+                .oneshot(tunnel_request("/api/me", Some(tunnel_token), None))
                 .await
                 .unwrap()
                 .status(),

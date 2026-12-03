@@ -4,6 +4,7 @@
 // Local use: `node scripts/auto-bump.mjs` (leaves changes uncommitted).
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execFileSync, execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -50,12 +51,31 @@ const conf = JSON.parse(read("src-tauri/tauri.conf.json"));
 conf.version = next;
 write("src-tauri/tauri.conf.json", JSON.stringify(conf, null, 2) + "\n");
 
+// Keep Android companion versionName in sync with the release tag and increment versionCode.
+const gradlePath = "android/app/build.gradle";
+const gradleBefore = read(gradlePath);
+const codeMatch = gradleBefore.match(/^(\s*versionCode\s+)(\d+)(\s*)$/m);
+if (!codeMatch) throw new Error("Could not find versionCode in android/app/build.gradle.");
+const nextAndroidCode = Number(codeMatch[2]) + 1;
+const gradleAfter = gradleBefore
+  .replace(/^(\s*versionCode\s+)\d+(\s*)$/m, `$1${nextAndroidCode}$2`)
+  .replace(/^(\s*versionName\s+['"])[^'"]+(['"]\s*)$/m, `$1${next}$2`);
+write(gradlePath, gradleAfter);
+const androidDeps = JSON.parse(read("legal/android-dependencies.json"));
+androidDeps.appVersion = next;
+androidDeps.inputs["android/app/build.gradle"] = crypto
+  .createHash("sha256")
+  .update(gradleAfter.replace(/\r\n/g, "\n"))
+  .digest("hex");
+write("legal/android-dependencies.json", JSON.stringify(androidDeps, null, 4) + "\n");
+
 // Human-facing version references.
 const today = new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "America/Denver" });
 write(
   "PRIVACY.md",
   read("PRIVACY.md")
     .replace(/(desktop )\d+\.\d+\.\d+/, `$1${next}`)
+    .replace(/(Android companion )\d+\.\d+\.\d+/, `$1${next}`)
     .replace(/(desktop [\d.]+ and Android companion [\d.]+, )[A-Z][a-z]+ \d{1,2}, \d{4}/, `$1${today}`),
 );
 write("TERMS.md", read("TERMS.md").replace(/(Version )\d+\.\d+\.\d+( has no)/, `$1${next}$2`));

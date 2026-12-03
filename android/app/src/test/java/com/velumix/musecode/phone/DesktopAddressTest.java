@@ -14,6 +14,44 @@ public class DesktopAddressTest {
             assertThrows(IllegalArgumentException.class, () -> DesktopAddress.parse(address));
         }
     }
+    @Test public void lanAllowsOnlyPrivateRfc1918Ipv4OnPort43828() {
+        DesktopAddress lan = DesktopAddress.parse("http://10.0.0.160:43828/#pair=" + "e".repeat(64));
+        assertTrue(lan.lan);
+        assertFalse(lan.usb);
+        assertEquals("http://10.0.0.160:43828", lan.origin);
+        assertTrue(lan.contains("http://10.0.0.160:43828/api/sessions"));
+        assertFalse(lan.contains("http://10.0.0.160:43827/api/me"));
+        assertFalse(lan.contains("http://10.0.0.161:43828/api/me"));
+        assertTrue(DesktopAddress.parse("http://192.168.1.25:43828/").lan);
+        assertTrue(DesktopAddress.parse("http://172.16.0.5:43828").lan);
+        for (String bad : new String[] {
+                "http://8.8.8.8:43828/", "http://100.105.100.54:43828/", "http://127.0.0.1:43828/",
+                "http://172.15.0.1:43828/", "http://172.32.0.1:43828/", "http://10.0.0.01:43828/",
+                "http://10.0.0.160:8080/", "https://10.0.0.160:43828/", "http://user@10.0.0.160:43828/"
+        }) {
+            assertThrows(bad, IllegalArgumentException.class, () -> DesktopAddress.parse(bad));
+        }
+    }
+    @Test public void tunnelAllowsOnlyHttpsTrycloudflareOrigins() {
+        DesktopAddress tunnel = DesktopAddress.parse("https://quiet-river-42.trycloudflare.com/#pair=" + "f".repeat(64));
+        assertTrue(tunnel.tunnel);
+        assertFalse(tunnel.usb);
+        assertFalse(tunnel.lan);
+        assertEquals("https://quiet-river-42.trycloudflare.com", tunnel.origin);
+        assertTrue(tunnel.contains("https://quiet-river-42.trycloudflare.com/api/sessions"));
+        assertTrue(tunnel.contains("https://quiet-river-42.trycloudflare.com:443/api/me"));
+        assertFalse(tunnel.contains("http://quiet-river-42.trycloudflare.com/api/me"));
+        assertFalse(tunnel.contains("https://other-river.trycloudflare.com/api/me"));
+        for (String bad : new String[] {
+                "http://quiet-river.trycloudflare.com/",
+                "https://sub.quiet-river.trycloudflare.com/",
+                "https://quiet-river.trycloudflare.com:8443/",
+                "https://trycloudflare.com/",
+                "https://user@quiet-river.trycloudflare.com/"
+        }) {
+            assertThrows(bad, IllegalArgumentException.class, () -> DesktopAddress.parse(bad));
+        }
+    }
     private static final String ORIGIN = "https://desktop.tail123.ts.net:8443";
     @Test public void acceptsDesktopQrButNeverStoresItsSecretInOrigin() {
         String qr = ORIGIN + "/#pair=" + "a".repeat(64);

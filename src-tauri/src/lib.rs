@@ -11,6 +11,7 @@ mod github;
 mod history;
 mod interactions;
 mod kanban;
+mod lan;
 mod memory;
 mod memory_v2;
 mod message_queue;
@@ -39,6 +40,7 @@ mod storage;
 mod tailscale;
 mod tool_bridge;
 mod tool_control;
+mod tunnel;
 mod updates;
 mod usb;
 mod workspace_access;
@@ -174,7 +176,14 @@ pub fn run() {
             remote::remote_status,
             remote::remote_usb_devices,
             remote::remote_usb_connect,
+            remote::remote_usb_pair_lan,
+            remote::remote_usb_pair_anywhere,
             remote::remote_usb_disconnect,
+            remote::remote_lan_check,
+            remote::remote_lan_enable,
+            remote::remote_lan_pair,
+            remote::remote_tunnel_enable,
+            remote::remote_tunnel_pair,
             remote::remote_check_tailscale,
             remote::remote_enable,
             remote::remote_pair,

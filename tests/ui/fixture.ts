@@ -72,6 +72,21 @@ export async function boot(page: Page, delay = 0, configure = true, waitForStart
           devices: [] as any[],
           pending: null as any,
           usb: null as any,
+          lan_enabled: false,
+          lan_url: null as string | null,
+          lan_error: null,
+          lan: {
+            available: true,
+            ip: "10.0.0.160",
+            message: "Ready on local network (10.0.0.160).",
+          },
+          tunnel_enabled: false,
+          tunnel_url: null as string | null,
+          tunnel_error: null,
+          tunnel: {
+            installed: true,
+            message: "Ready. Creates a private encrypted HTTPS link automatically.",
+          },
           tailscale: {
             installed: true,
             connected: true,
@@ -554,8 +569,43 @@ export async function boot(page: Page, delay = 0, configure = true, waitForStart
             return;
           }
           if (cmd === "claude_login_status") return { ...api.claudeLogin };
-          if (cmd === "remote_status" || cmd === "remote_check_tailscale")
+          if (cmd === "remote_status" || cmd === "remote_check_tailscale" || cmd === "remote_lan_check")
             return { ...api.remote };
+          if (cmd === "remote_lan_enable") {
+            api.remote.lan_enabled = args.enabled;
+            api.remote.lan_url = args.enabled ? "http://10.0.0.160:43828" : null;
+            return { ...api.remote };
+          }
+          if (cmd === "remote_usb_pair_lan") {
+            api.remote.lan_enabled = true;
+            api.remote.lan_url = "http://10.0.0.160:43828";
+            api.remote.usb = null;
+            return { ...api.remote };
+          }
+          if (cmd === "remote_lan_pair")
+            return {
+              url: "http://10.0.0.160:43828/#pair=test",
+              code: "482196",
+              expires_at: Math.floor(Date.now() / 1000) + 120,
+              svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="white"/></svg>',
+            };
+          if (cmd === "remote_tunnel_enable") {
+            api.remote.tunnel_enabled = args.enabled;
+            api.remote.tunnel_url = args.enabled ? "https://quiet-river.trycloudflare.com" : null;
+            return { ...api.remote };
+          }
+          if (cmd === "remote_usb_pair_anywhere") {
+            api.remote.tunnel_enabled = true;
+            api.remote.tunnel_url = "https://quiet-river.trycloudflare.com";
+            return { ...api.remote };
+          }
+          if (cmd === "remote_tunnel_pair")
+            return {
+              url: "https://quiet-river.trycloudflare.com/#pair=test",
+              code: "482196",
+              expires_at: Math.floor(Date.now() / 1000) + 120,
+              svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="white"/></svg>',
+            };
           if (cmd === "remote_usb_devices")
             return [
               { serial: "PIXEL_TEST", name: "Pixel 7 Pro", authorized: true },

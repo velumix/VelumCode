@@ -201,4 +201,50 @@ public class MainActivityTest {
             activity.finish();
         }
     }
+    @Test public void lanConnectionShowsLocalWifiLabelAndWaitingState() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            String lanOrigin = "http://10.0.0.160:43828";
+            activity.acceptAddress(lanOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, lanOrigin + "/");
+            assertEquals("Local Wi-Fi · 10.0.0.160",
+                    ((TextView) activity.findViewById(R.id.desktop_name)).getText().toString());
+            web.getWebViewClient().onReceivedError(web, request(lanOrigin), null);
+            assertEquals(activity.getString(R.string.lan_offline),
+                    ((TextView) activity.findViewById(R.id.welcome_description)).getText().toString());
+            controller.pause();
+            activity.finish();
+        }
+    }
+    @Test public void usbIntentHandsOffToLocalWifiWithoutSwitchPrompt() {
+        String lanOrigin = "http://10.0.0.160:43828";
+        android.content.Intent intent = new android.content.Intent().putExtra("muse_usb_url", lanOrigin + "/#pair=" + "a".repeat(64));
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            MainActivity activity = controller.get();
+            assertTrue(shadowOf((WebView) activity.findViewById(R.id.web)).getLastLoadedUrl().startsWith(lanOrigin + "/?connect="));
+            assertEquals(lanOrigin, activity.getSharedPreferences("desktop", 0).getString("origin", null));
+            assertFalse(activity.getIntent().hasExtra("muse_usb_url"));
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, lanOrigin + "/");
+            assertEquals("Local Wi-Fi · 10.0.0.160", ((TextView) activity.findViewById(R.id.desktop_name)).getText().toString());
+            controller.pause();
+            activity.finish();
+        }
+    }
+    @Test public void usbIntentHandsOffToAnywhereTunnelWithoutSwitchPrompt() {
+        String tunnelOrigin = "https://quiet-river-42.trycloudflare.com";
+        android.content.Intent intent = new android.content.Intent().putExtra("muse_usb_url", tunnelOrigin + "/#pair=" + "f".repeat(64));
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            MainActivity activity = controller.get();
+            assertTrue(shadowOf((WebView) activity.findViewById(R.id.web)).getLastLoadedUrl().startsWith(tunnelOrigin + "/?connect="));
+            assertEquals(tunnelOrigin, activity.getSharedPreferences("desktop", 0).getString("origin", null));
+            assertFalse(activity.getIntent().hasExtra("muse_usb_url"));
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, tunnelOrigin + "/");
+            assertEquals(activity.getString(R.string.tunnel_connected), ((TextView) activity.findViewById(R.id.desktop_name)).getText().toString());
+            controller.pause();
+            activity.finish();
+        }
+    }
 }

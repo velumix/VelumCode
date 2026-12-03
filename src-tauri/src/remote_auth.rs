@@ -32,6 +32,10 @@ pub struct Device {
     pub control: bool,
     #[serde(default)]
     pub usb: bool,
+    #[serde(default)]
+    pub lan: bool,
+    #[serde(default)]
+    pub tunnel: bool,
     #[serde(skip_serializing_if = "String::is_empty", default)]
     pub credential_hash: String,
 }
@@ -46,6 +50,8 @@ impl Device {
 
 pub struct Pairing {
     pub usb: bool,
+    pub lan: bool,
+    pub tunnel: bool,
     pub invitation_hash: String,
     pub expires_at: u64,
     pub code: String,
@@ -65,6 +71,10 @@ pub struct Pending {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Saved {
     pub enabled: bool,
+    #[serde(default)]
+    pub lan_enabled: bool,
+    #[serde(default)]
+    pub tunnel_enabled: bool,
     pub devices: Vec<Device>,
 }
 
@@ -88,6 +98,8 @@ impl Auth {
         let code = format!("{:06}", uuid::Uuid::new_v4().as_u128() % 1_000_000);
         self.pairing = Some(Pairing {
             usb: false,
+            lan: false,
+            tunnel: false,
             invitation_hash: hash(&invitation),
             expires_at: time + PAIR_SECONDS,
             code: code.clone(),
@@ -184,6 +196,8 @@ impl Auth {
             expires_at: time + DEVICE_SECONDS,
             control,
             usb: pair.usb,
+            lan: pair.lan,
+            tunnel: pair.tunnel,
             credential_hash: hash(&pair.credential),
         };
         self.saved.devices.push(device.clone());

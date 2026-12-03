@@ -313,9 +313,11 @@ test("USB pairing works with Tailscale disabled and requires desktop approval", 
   const panel = page.getByRole("dialog", { name: "Connect your phone" });
   await panel.getByRole("button", { name: "USB cable", exact: true }).click();
   await expect(panel.getByText("Pixel 7 Pro", { exact: true })).toBeVisible();
-  await expect(panel.locator(".remote-device").filter({ hasText: "Allow USB debugging" }).getByRole("button")).toBeDisabled();
-  await panel.getByRole("button", { name: "Connect", exact: true }).first().click();
-  await expect(panel.getByRole("button", { name: "Reconnect", exact: true })).toBeVisible();
+  const locked = panel.locator(".remote-device").filter({ hasText: "Allow USB debugging" });
+  await expect(locked.getByRole("button", { name: "Pair → Wi-Fi", exact: true })).toBeDisabled();
+  await expect(locked.getByRole("button", { name: "USB only", exact: true })).toBeDisabled();
+  await panel.getByRole("button", { name: "USB only", exact: true }).first().click();
+  await expect(panel.getByRole("button", { name: "USB Reconnect", exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as any).qa.remote.enabled)).toBe(false);
   await page.evaluate(() => {
     const qa = (window as any).qa;
@@ -334,6 +336,7 @@ test("desktop pairing offers QR, matching-code approval, view-only access and re
   await boot(page);
   await page.getByRole("button", { name: "Connect phone", exact: true }).click();
   const panel = page.getByRole("dialog", { name: "Connect your phone" });
+  await panel.getByRole("button", { name: "Tailscale", exact: true }).click();
   await panel.getByRole("button", { name: "Enable remote access" }).click();
   await panel.getByRole("button", { name: "Show pairing code" }).click();
   await expect(panel.getByRole("img")).toBeVisible();

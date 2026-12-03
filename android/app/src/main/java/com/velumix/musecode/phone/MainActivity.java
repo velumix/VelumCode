@@ -47,6 +47,7 @@ import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -64,6 +65,17 @@ public final class MainActivity extends AppCompatActivity {
     private boolean resumed;
     private volatile boolean usbProbeRunning;
     private final ExecutorService usbProbeExecutor = Executors.newSingleThreadExecutor();
+    private volatile boolean updateBusy;
+    private File pendingUpdateApk;
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private final ActivityResultLauncher<Intent> installPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), result -> {
+                File apk = pendingUpdateApk;
+                pendingUpdateApk = null;
+                if (apk != null && apk.isFile() && AppUpdater.canInstallPackages(this)) {
+                    launchApkInstaller(apk);
+                }
+            });
     private ValueCallback<Uri[]> pictureCallback;
     private String pictureOrigin;
     private WebView pictureView;
@@ -111,12 +123,16 @@ public final class MainActivity extends AppCompatActivity {
                 moveTaskToBack(true);
             }
         });
-        if (acceptUsbIntent(getIntent())) return;
+        if (acceptUsbIntent(getIntent())) {
+            scheduleStartupUpdateCheck();
+            return;
+        }
         String saved = preferences.getString("origin", null);
         if (saved != null) {
             try { connect(DesktopAddress.parse(saved)); }
             catch (IllegalArgumentException e) { preferences.edit().remove("origin").apply(); }
         }
+        scheduleStartupUpdateCheck();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -131,8 +147,8 @@ public final class MainActivity extends AppCompatActivity {
         if (value == null) return false;
         try {
             DesktopAddress address = DesktopAddress.parse(value);
-            if (!address.usb) return false;
-            acceptAddress(value);
+            if (!address.usb && !address.lan && !address.tunnel) return false;
+            connect(address);
             return true;
         } catch (IllegalArgumentException e) { return false; }
     }
@@ -199,7 +215,7 @@ public final class MainActivity extends AppCompatActivity {
                     connectionUrl = desktop.origin + "/";
                     web.clearHistory();
                     CookieManager.getInstance().flush();
-                    ((TextView) findViewById(R.id.desktop_name)).setText(desktop.usb ? getString(R.string.usb_connected) : desktop.hostname);
+                    ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(desktop));
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -330,7 +346,7 @@ public final class MainActivity extends AppCompatActivity {
             // Persist only the origin. The one-use QR invitation stays in memory.
             preferences.edit().putString("origin", address.origin).apply();
             findViewById(R.id.connection_bar).setVisibility(View.VISIBLE);
-            ((TextView) findViewById(R.id.desktop_name)).setText(address.usb ? getString(R.string.usb_connected) : address.hostname);
+            ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(address));
             loadConnection();
         };
         if (address.url.contains("#pair=") && web != null && address.contains(web.getUrl())) {
@@ -353,28 +369,39 @@ public final class MainActivity extends AppCompatActivity {
         web.loadUrl(connectionUrl);
     }
 
+    private String connectionLabel(DesktopAddress address) {
+        if (address.usb) return getString(R.string.usb_connected);
+        if (address.lan) return getString(R.string.lan_connected, address.hostname);
+        if (address.tunnel) return getString(R.string.tunnel_connected);
+        return address.hostname;
+    }
+
     private void scheduleUsbRetry(long delayMs) {
         handler.removeCallbacks(usbRetry);
-        if (resumed && loadFailed && desktop != null && desktop.usb && !isFinishing() && !isDestroyed()) {
+        if (resumed && loadFailed && desktop != null && (desktop.usb || desktop.lan || desktop.tunnel) && !isFinishing() && !isDestroyed()) {
             handler.postDelayed(usbRetry, delayMs);
         }
     }
 
     private void probeUsbAndReconnect() {
-        if (!resumed || !loadFailed || desktop == null || !desktop.usb || isFinishing() || isDestroyed() || usbProbeRunning) return;
+        DesktopAddress target = desktop;
+        if (!resumed || !loadFailed || target == null || (!target.usb && !target.lan && !target.tunnel) || isFinishing() || isDestroyed() || usbProbeRunning) return;
         usbProbeRunning = true;
+        final String host = target.usb ? "127.0.0.1" : target.hostname;
+        final int port = target.usb ? DesktopAddress.USB_PORT : target.lan ? DesktopAddress.LAN_PORT : 443;
+        final int timeoutMs = target.tunnel ? 2000 : 800;
         try {
             usbProbeExecutor.execute(() -> {
                 boolean reachable = false;
                 try (Socket socket = new Socket()) {
-                    socket.connect(new InetSocketAddress("127.0.0.1", 43827), 600);
+                    socket.connect(new InetSocketAddress(host, port), timeoutMs);
                     reachable = true;
                 } catch (IOException ignored) { } finally {
                     usbProbeRunning = false;
                 }
                 final boolean ready = reachable;
                 handler.post(() -> {
-                    if (!resumed || !loadFailed || desktop == null || !desktop.usb || isFinishing() || isDestroyed()) return;
+                    if (!resumed || !loadFailed || desktop == null || !desktop.origin.equals(target.origin) || isFinishing() || isDestroyed()) return;
                     if (ready) loadConnection();
                     else scheduleUsbRetry(2500);
                 });
@@ -394,7 +421,13 @@ public final class MainActivity extends AppCompatActivity {
         welcome.setVisibility(View.VISIBLE);
         ((TextView) findViewById(R.id.desktop_name)).setText(R.string.connection_offline);
         ((TextView) findViewById(R.id.welcome_title)).setText(R.string.offline_title);
-        ((TextView) findViewById(R.id.welcome_description)).setText(desktop != null && desktop.usb && message == R.string.offline_description ? R.string.usb_offline : message);
+        int description = message;
+        if (message == R.string.offline_description && desktop != null) {
+            if (desktop.usb) description = R.string.usb_offline;
+            else if (desktop.lan) description = R.string.lan_offline;
+            else if (desktop.tunnel) description = R.string.tunnel_offline;
+        }
+        ((TextView) findViewById(R.id.welcome_description)).setText(description);
         Button primary = findViewById(R.id.primary);
         primary.setText(R.string.retry);
         primary.setOnClickListener(v -> loadConnection());
@@ -432,6 +465,7 @@ public final class MainActivity extends AppCompatActivity {
         menu.getMenu().add(R.string.paste_link).setOnMenuItemClickListener(item -> { enterAddress(); return true; });
         menu.getMenu().add(R.string.usb_title).setOnMenuItemClickListener(item -> { connectUsb(); return true; });
         menu.getMenu().add(R.string.open_tailscale).setOnMenuItemClickListener(item -> { openTailscale(); return true; });
+        menu.getMenu().add(R.string.check_updates).setOnMenuItemClickListener(item -> { checkForAppUpdate(true); return true; });
         menu.getMenu().add(R.string.forget).setOnMenuItemClickListener(item -> {
             new AlertDialog.Builder(this).setTitle(R.string.forget).setMessage(R.string.forget_message)
                     .setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.forget, (dialog, which) -> forgetDesktop()).show();
@@ -483,11 +517,133 @@ public final class MainActivity extends AppCompatActivity {
         super.onPause();
     }
     @Override protected void onStop() { CookieManager.getInstance().flush(); super.onStop(); }
+    private void scheduleStartupUpdateCheck() {
+        if ("robolectric".equalsIgnoreCase(android.os.Build.FINGERPRINT)) return;
+        updateExecutor.execute(() -> AppUpdater.cleanupCache(getApplicationContext()));
+        handler.postDelayed(() -> checkForAppUpdate(false), 3000);
+    }
+
+    private void checkForAppUpdate(boolean manual) {
+        if (updateBusy || isFinishing() || isDestroyed()) return;
+        updateBusy = true;
+        if (manual) Toast.makeText(this, R.string.checking_updates, Toast.LENGTH_SHORT).show();
+        try {
+            updateExecutor.execute(() -> {
+                AppUpdater.ReleaseInfo found = null;
+                String failure = null;
+                try {
+                    found = AppUpdater.checkForUpdate(BuildConfig.VERSION_CODE);
+                } catch (IOException e) {
+                    failure = e.getMessage();
+                } finally {
+                    updateBusy = false;
+                }
+                final AppUpdater.ReleaseInfo release = found;
+                final String error = failure;
+                handler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (release != null) {
+                        promptInstallUpdate(release);
+                    } else if (manual) {
+                        if (error != null) {
+                            Toast.makeText(this, getString(R.string.update_failed, error), Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(this, getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            });
+        } catch (RuntimeException ignored) {
+            updateBusy = false;
+        }
+    }
+
+    private void promptInstallUpdate(AppUpdater.ReleaseInfo release) {
+        String message = release.notes.isEmpty()
+                ? getString(R.string.update_available_body, release.versionName)
+                : release.notes;
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_available_title, release.versionName))
+                .setMessage(message)
+                .setNegativeButton(R.string.update_later, null)
+                .setPositiveButton(R.string.update_now, (dialog, which) -> downloadAndInstallUpdate(release))
+                .show();
+    }
+
+    private void downloadAndInstallUpdate(AppUpdater.ReleaseInfo release) {
+        if (updateBusy || isFinishing() || isDestroyed()) return;
+        updateBusy = true;
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_available_title, release.versionName))
+                .setMessage(getString(R.string.update_downloading, 0))
+                .setCancelable(false)
+                .create();
+        dialog.show();
+        try {
+            updateExecutor.execute(() -> {
+                File apk = null;
+                String failure = null;
+                try {
+                    apk = AppUpdater.downloadAndVerify(getApplicationContext(), release, percent -> handler.post(() -> {
+                        if (!isFinishing() && !isDestroyed() && dialog.isShowing()) {
+                            dialog.setMessage(percent >= 100
+                                    ? getString(R.string.update_verifying)
+                                    : getString(R.string.update_downloading, percent));
+                        }
+                    }));
+                } catch (IOException e) {
+                    failure = e.getMessage();
+                } finally {
+                    updateBusy = false;
+                }
+                final File verifiedApk = apk;
+                final String error = failure;
+                handler.post(() -> {
+                    if (dialog.isShowing()) dialog.dismiss();
+                    if (isFinishing() || isDestroyed()) return;
+                    if (verifiedApk == null) {
+                        Toast.makeText(this, getString(R.string.update_failed, error != null ? error : "unknown error"), Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    if (!AppUpdater.canInstallPackages(this)) {
+                        pendingUpdateApk = verifiedApk;
+                        new AlertDialog.Builder(this)
+                                .setTitle(R.string.update_permission_title)
+                                .setMessage(R.string.update_permission_message)
+                                .setNegativeButton(R.string.cancel, (d, w) -> pendingUpdateApk = null)
+                                .setPositiveButton(R.string.open_settings, (d, w) -> {
+                                    try { installPermissionLauncher.launch(AppUpdater.unknownSourcesIntent(this)); }
+                                    catch (ActivityNotFoundException e) {
+                                        pendingUpdateApk = null;
+                                        Toast.makeText(this, getString(R.string.update_failed, e.getMessage()), Toast.LENGTH_LONG).show();
+                                    }
+                                })
+                                .show();
+                        return;
+                    }
+                    launchApkInstaller(verifiedApk);
+                });
+            });
+        } catch (RuntimeException e) {
+            updateBusy = false;
+            if (dialog.isShowing()) dialog.dismiss();
+        }
+    }
+
+    private void launchApkInstaller(File apk) {
+        try {
+            startActivity(AppUpdater.installApkIntent(this, apk));
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, getString(R.string.update_failed, e.getMessage()), Toast.LENGTH_LONG).show();
+        }
+    }
+
     @Override protected void onDestroy() {
         resumed = false;
         cancelPicture();
         handler.removeCallbacksAndMessages(null);
         usbProbeExecutor.shutdownNow();
+        updateExecutor.shutdownNow();
         if (web != null) { web.stopLoading(); web.destroy(); }
         super.onDestroy();
     }

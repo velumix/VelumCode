@@ -65,7 +65,10 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed.' }
   $outputDir = Join-Path $root 'artifacts\android'
   New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
-  $outputName = if ($DebugBuild) { 'VelumCode-Android-debug.apk' } else { 'VelumCode-0.6.2.apk' }
+  $gradleText = Get-Content -LiteralPath (Join-Path $root 'android\app\build.gradle') -Raw
+  $verMatch = [regex]::Match($gradleText, "versionName\s+'([^']+)'")
+  $apkVersion = if ($verMatch.Success) { $verMatch.Groups[1].Value } else { 'latest' }
+  $outputName = if ($DebugBuild) { 'VelumCode-Android-debug.apk' } else { "VelumCode-$apkVersion.apk" }
   $output = Join-Path $outputDir $outputName
   Copy-Item -LiteralPath $apk -Destination $output -Force
   $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()

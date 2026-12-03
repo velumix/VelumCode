@@ -6,11 +6,15 @@
     <string name="scan_qr">Scan desktop QR</string>
     <string name="paste_link">Enter desktop link</string>
     <string name="open_tailscale">Open Tailscale</string>
-    <string name="home_hint">Open Connect phone on your desktop. Use Tailscale for wireless access, or connect with a USB data cable.</string>
+    <string name="home_hint">Open Connect phone on your desktop. Use Anywhere, Local Wi-Fi, USB cable, or Tailscale.</string>
     <string name="usb_title">Connect by USB</string>
     <string name="usb_connected">USB · Connected to your desktop</string>
+    <string name="lan_connected">Local Wi-Fi · %1$s</string>
+    <string name="tunnel_connected">Anywhere · Encrypted desktop link</string>
     <string name="usb_help">Connect a USB data cable and allow USB debugging on this phone. In the desktop app, open Connect phone → USB cable → Connect. Tailscale is not needed.</string>
     <string name="usb_offline">Waiting for Velum Code over USB… Keep the cable connected with USB debugging allowed and Velum Code open on your computer.</string>
+    <string name="lan_offline">Waiting for Velum Code on your local Wi-Fi… Keep both devices on the same Wi-Fi network with Local Wi-Fi enabled on your desktop.</string>
+    <string name="tunnel_offline">Could not reach your desktop. Keep your computer awake with Velum Code running and Anywhere access enabled, or scan a fresh QR code.</string>
     <string name="private_connection">Private with Tailscale</string>
     <string name="connecting">Connecting to your desktop…</string>
     <string name="connection_offline">Desktop disconnected</string>
@@ -23,9 +27,9 @@
     <string name="cancel">Cancel</string>
     <string name="connect">Connect</string>
     <string name="link_title">Your desktop link</string>
-    <string name="link_hint">https://computer.tailnet.ts.net:8443/</string>
-    <string name="link_help">Enter the private address from Velum Code. Use the full QR link to pair a new phone.</string>
-    <string name="invalid_link">Use a Velum Code HTTPS link ending in .ts.net:8443, or choose Connect by USB. Pair from Connect phone on your desktop.</string>
+    <string name="link_hint">https://example.trycloudflare.com/ or http://10.0.0.160:43828/</string>
+    <string name="link_help">Enter the Anywhere, Local Wi-Fi, or Tailscale link from Velum Code. Use the full QR link to pair a new phone.</string>
+    <string name="invalid_link">Use an Anywhere link (.trycloudflare.com), a Local Wi-Fi link (http://10.x.x.x:43828), a Tailscale link (.ts.net:8443), or Connect by USB.</string>
     <string name="scan_prompt">Scan the QR in Velum Code → Connect phone</string>
     <string name="camera_denied">Camera access is needed to scan a QR code. You can also enter the desktop link.</string>
     <string name="offline_title">Your desktop is out of reach.</string>
@@ -37,4 +41,17 @@
     <string name="no_browser">No browser is available to open this link.</string>
     <string name="picture_unavailable">The image picker could not be opened. Try again.</string>
     <string name="picture_invalid">Choose a PNG, JPEG or WebP image.</string>
+    <string name="check_updates">Check for updates</string>
+    <string name="checking_updates">Checking GitHub for updates…</string>
+    <string name="update_up_to_date">Velum Code Android %1$s is up to date.</string>
+    <string name="update_available_title">Update available (%1$s)</string>
+    <string name="update_available_body">Velum Code Android %1$s is ready on GitHub. Download and install the signed update now?</string>
+    <string name="update_now">Update now</string>
+    <string name="update_later">Later</string>
+    <string name="update_downloading">Downloading update (%1$d%%)…</string>
+    <string name="update_verifying">Verifying update signature…</string>
+    <string name="update_failed">Could not update: %1$s</string>
+    <string name="update_permission_title">Allow app updates</string>
+    <string name="update_permission_message">Enable \"Install unknown apps\" for Velum Code so Android can install signed updates from GitHub. Installation will continue automatically when you return.</string>
+    <string name="open_settings">Open settings</string>
 </resources>

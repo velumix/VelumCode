@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <!-- The native URL validator additionally restricts USB to port 43827. -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">127.0.0.1</domain>
-    </domain-config>
+    <!-- Android XML cannot express RFC1918 LAN subnets. DesktopAddress and
+         MainActivity.shouldInterceptRequest strictly limit HTTP to
+         127.0.0.1:43827 (USB) and private RFC1918 IPv4:43828 (local Wi-Fi). -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

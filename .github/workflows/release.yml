@@ -1,4 +1,4 @@
-name: Windows release
+name: Release (Windows + Android)
 
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
           npm run legal:notices:check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/release-manifest.mjs
-      - name: Save signed release artifacts
+      - name: Save signed Windows release artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: VelumCode-${{ env.RELEASE_TAG }}-windows-x64
@@ -72,20 +72,95 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
-      - name: Publish GitHub release
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CI: true
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Install Android SDK packages
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '13114758'
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Test, lint, and build signed Android APK
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          MUSE_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
-          $releaseDirectory = Join-Path 'artifacts/release' $env:RELEASE_TAG
-          $releaseAssets = @(Get-ChildItem -LiteralPath $releaseDirectory -File | ForEach-Object { $_.FullName })
-          $releaseNotes = Join-Path $releaseDirectory 'release-notes.md'
-          $existing = gh release view $env:RELEASE_TAG --json isDraft 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            if (-not ($existing | ConvertFrom-Json).isDraft) { throw 'Published release assets are immutable. Bump the version instead.' }
-            gh release upload $env:RELEASE_TAG @releaseAssets --clobber
-            gh release edit $env:RELEASE_TAG --draft=false
-          } else {
-            gh release create $env:RELEASE_TAG @releaseAssets --verify-tag --title "Velum Code $env:RELEASE_TAG" --notes-file $releaseNotes
-          }
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$MUSE_ANDROID_STORE_PASSWORD" ]; then
+            echo "Configure ANDROID_KEYSTORE_BASE64 and ANDROID_STORE_PASSWORD secrets before releasing." >&2
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/musecode.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          export MUSE_ANDROID_KEYSTORE="$KEYSTORE_PATH"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          cd android
+          ./gradlew --no-daemon --console=plain -I ../scripts/legal-android.gradle :app:legalNotices :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+      - name: Prepare Android updater feed
+        run: node scripts/android-release-manifest.mjs
+      - name: Save signed Android release artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: VelumCode-${{ env.RELEASE_TAG }}-android
+          path: artifacts/android-release/${{ env.RELEASE_TAG }}/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download Windows release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: VelumCode-${{ env.RELEASE_TAG }}-windows-x64
+          path: release-bundle
+      - name: Download Android release artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: VelumCode-${{ env.RELEASE_TAG }}-android
+          path: release-bundle
+      - name: Publish GitHub release
+        run: |
+          shopt -s nullglob
+          ASSETS=(release-bundle/*)
+          NOTES="release-bundle/release-notes.md"
+          if EXISTING=$(gh release view "$RELEASE_TAG" --json isDraft 2>/dev/null); then
+            IS_DRAFT=$(echo "$EXISTING" | jq -r '.isDraft')
+            if [ "$IS_DRAFT" != "true" ]; then
+              echo "Published release assets are immutable. Bump the version instead." >&2
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
+            gh release edit "$RELEASE_TAG" --draft=false
+          else
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" --verify-tag --title "Velum Code $RELEASE_TAG" --notes-file "$NOTES"
+          fi
