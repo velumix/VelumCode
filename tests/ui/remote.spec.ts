@@ -332,6 +332,41 @@ async function boot(page: Page, paired = true, control = true, provider = "muse"
       (remote.sessions[0] as any).yolo = !!body.yolo;
       return answer({ yolo: !!body.yolo, new_session: true, checks_invalidated: true });
     }
+    if (url.pathname === "/api/projects") {
+      const browsePath = url.searchParams.get("path");
+      return answer({
+        recent: [
+          { path: "C:\\Projects\\VelumCode", name: "VelumCode", parent: "C:\\Projects", is_git: true, active_sessions: 1 },
+          { path: "C:\\Projects\\MobileApp", name: "MobileApp", parent: "C:\\Projects", is_git: true, active_sessions: 0 },
+        ],
+        roots: [
+          { name: "Projects", path: "C:\\Projects" },
+        ],
+        current_path: browsePath,
+        parent_path: browsePath && browsePath !== "C:\\Projects" ? "C:\\Projects" : null,
+        folders: browsePath ? [
+          { path: "C:\\Projects\\MobileApp", name: "MobileApp", is_git: true, active_sessions: 0 },
+          { path: "C:\\Projects\\Docs", name: "Docs", is_git: false, active_sessions: 0 },
+        ] : [],
+      });
+    }
+    if (url.pathname === "/api/sessions/new") {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      const id = `session-new-${remote.sessions.length + 1}`;
+      remote.sessions.push({
+        id,
+        title: "New conversation",
+        workspace: body.workspace,
+        provider: body.provider || "muse",
+        running: false,
+        status: "idle",
+        revision: 1,
+        options: { model: "phone-model", reasoning: "low" },
+        queue: { items: [], paused: false, reason: null },
+      });
+      return answer({ id });
+    }
     if (url.pathname.endsWith("/git")) {
       return answer({ root: "C:\\project", current: "main", status: "M src/app.ts", diff: "+console.log('hi');" });
     }
@@ -808,4 +843,17 @@ test("phone accepts native share drafts, shared images, and shortcut panel jumps
     window.dispatchEvent(new CustomEvent("velum-open-panel", { detail: "kanban", cancelable: true }));
   });
   await expect(page.getByRole("dialog")).toBeVisible();
+});
+
+test("phone project picker browses folders and starts a new conversation", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "New conversation" }).click();
+  const dialog = page.getByRole("dialog", { name: "New conversation" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("tab", { name: "Browse" }).click();
+  await dialog.getByRole("button", { name: "Select MobileApp" }).click();
+  await dialog.getByRole("radio", { name: "Claude" }).click();
+  await dialog.getByRole("button", { name: "Start chat" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator(".phone-composer-note")).toContainText("MobileApp");
 });

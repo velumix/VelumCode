@@ -1144,6 +1144,8 @@ fn router(state: WebState) -> Router {
         .route("/api/pair/claim", post(claim))
         .route("/api/pair/finish", post(finish))
         .route("/api/sessions", get(sessions))
+        .route("/api/sessions/new", post(new_session))
+        .route("/api/projects", get(projects))
         .route("/api/sessions/{id}", get(replay))
         .route("/api/sessions/{id}/send", post(send))
         .route("/api/sessions/{id}/respond", post(respond))
@@ -1364,6 +1366,358 @@ async fn sessions(State(state): State<WebState>, headers: HeaderMap) -> ApiResul
     Ok(Json(
         json!({"sessions": app.state::<SessionLog>().summaries()}),
     ))
+}
+
+fn user_home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .and_then(|p| p.canonicalize().ok())
+        .filter(|p| p.is_dir())
+}
+
+fn strip_verbatim(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy();
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.into_owned()
+    }
+}
+
+fn path_key(path: &str) -> String {
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path.to_owned()
+    }
+}
+
+fn folder_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| strip_verbatim(path))
+}
+
+fn clean_existing_dir(raw: &str) -> Option<std::path::PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 1024 {
+        return None;
+    }
+    let canon = std::path::PathBuf::from(trimmed).canonicalize().ok()?;
+    canon.is_dir().then_some(canon)
+}
+
+fn allowed_browse_roots(app: &tauri::AppHandle) -> Vec<std::path::PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(home) = user_home_dir() {
+        roots.push(home);
+    }
+    for s in app.state::<SessionLog>().summaries() {
+        if let Some(canon) = clean_existing_dir(&s.workspace) {
+            if !roots.iter().any(|r| canon.starts_with(r)) {
+                roots.push(
+                    canon
+                        .parent()
+                        .map(std::path::Path::to_path_buf)
+                        .unwrap_or(canon),
+                );
+            }
+        }
+    }
+    roots
+}
+
+fn path_within_roots(candidate: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    roots.iter().any(|root| candidate.starts_with(root))
+}
+
+#[derive(Default, Deserialize)]
+struct ProjectsQuery {
+    #[serde(default)]
+    path: Option<String>,
+}
+
+async fn projects(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Query(query): Query<ProjectsQuery>,
+) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    let app = state
+        .app
+        .as_ref()
+        .ok_or_else(|| bad("Desktop unavailable."))?
+        .clone();
+    let requested = query.path;
+    let payload = tauri::async_runtime::spawn_blocking(move || -> Result<Value, String> {
+        let mut active_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut recent: Vec<Value> = Vec::new();
+
+        let summaries = app.state::<SessionLog>().summaries();
+        for s in &summaries {
+            if let Some(canon) = clean_existing_dir(&s.workspace) {
+                let display = strip_verbatim(&canon);
+                *active_counts.entry(path_key(&display)).or_insert(0) += 1;
+            }
+        }
+
+        let mut push_recent = |canon: std::path::PathBuf| -> usize {
+            if recent.len() >= 24 {
+                return recent.len();
+            }
+            let display = strip_verbatim(&canon);
+            let key = path_key(&display);
+            if !seen.insert(key.clone()) {
+                return recent.len();
+            }
+            let active = active_counts.get(&key).copied().unwrap_or(0);
+            let is_git = canon.join(".git").exists();
+            let parent = canon.parent().map(strip_verbatim).unwrap_or_default();
+            recent.push(json!({
+                "path": display,
+                "name": folder_name(&canon),
+                "parent": parent,
+                "is_git": is_git,
+                "active_sessions": active,
+            }));
+            recent.len()
+        };
+
+        for s in &summaries {
+            if let Some(canon) = clean_existing_dir(&s.workspace) {
+                push_recent(canon);
+            }
+        }
+        for ws in app
+            .state::<crate::history::HistoryState>()
+            .recent_workspaces()
+        {
+            if let Some(canon) = clean_existing_dir(&ws) {
+                push_recent(canon);
+            }
+        }
+        for job in app.state::<crate::automation::Store>().view().snapshot.jobs {
+            if let Some(canon) = clean_existing_dir(&job.workspace) {
+                push_recent(canon);
+            }
+        }
+
+        let mut quick_roots: Vec<Value> = Vec::new();
+        let mut seen_roots = std::collections::HashSet::new();
+        let mut add_root = |label: &str, dir: std::path::PathBuf| {
+            if let Ok(canon) = dir.canonicalize() {
+                if canon.is_dir() {
+                    let display = strip_verbatim(&canon);
+                    if seen_roots.insert(path_key(&display)) {
+                        quick_roots.push(json!({ "name": label, "path": display }));
+                    }
+                }
+            }
+        };
+        if let Some(home) = user_home_dir() {
+            for (label, rel) in [
+                ("OneDrive Desktop", "OneDrive/Desktop"),
+                ("Desktop", "Desktop"),
+                ("Projects", "Projects"),
+                ("Repos", "source/repos"),
+                ("Documents", "Documents"),
+            ] {
+                let candidate = home.join(rel);
+                if candidate.is_dir() {
+                    add_root(label, candidate.clone());
+                    // Discover immediate git repositories as convenient recent shortcuts.
+                    if let Ok(entries) = std::fs::read_dir(&candidate) {
+                        for entry in entries.flatten().take(40) {
+                            let p = entry.path();
+                            if p.is_dir() && p.join(".git").exists() {
+                                if let Ok(canon) = p.canonicalize() {
+                                    if push_recent(canon) >= 24 {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            add_root("Home", home);
+        }
+
+        let roots = allowed_browse_roots(&app);
+        let mut current_path: Option<String> = None;
+        let mut parent_path: Option<String> = None;
+        let mut folders: Vec<Value> = Vec::new();
+
+        if let Some(raw_path) = requested
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let canon = clean_existing_dir(raw_path)
+                .ok_or_else(|| "Folder was not found on your desktop.".to_string())?;
+            if !path_within_roots(&canon, &roots) {
+                return Err("Folder browsing is limited to your user project folders.".into());
+            }
+            current_path = Some(strip_verbatim(&canon));
+            if let Some(parent) = canon.parent() {
+                if let Ok(p_canon) = parent.canonicalize() {
+                    if path_within_roots(&p_canon, &roots) && p_canon != canon {
+                        parent_path = Some(strip_verbatim(&p_canon));
+                    }
+                }
+            }
+            let skip = [
+                "node_modules",
+                "target",
+                "appdata",
+                "$recycle.bin",
+                "system volume information",
+                "__pycache__",
+                "dist",
+                "build",
+            ];
+            let mut found: Vec<(bool, String, Value)> = Vec::new();
+            if let Ok(entries) = std::fs::read_dir(&canon) {
+                for entry in entries.flatten() {
+                    let Ok(ft) = entry.file_type() else { continue };
+                    if !ft.is_dir() || ft.is_symlink() {
+                        continue;
+                    }
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || skip.contains(&name.to_lowercase().as_str()) {
+                        continue;
+                    }
+                    let Ok(child_canon) = entry.path().canonicalize() else {
+                        continue;
+                    };
+                    if !path_within_roots(&child_canon, &roots) {
+                        continue;
+                    }
+                    let display = strip_verbatim(&child_canon);
+                    let is_git = child_canon.join(".git").exists();
+                    let active = active_counts.get(&path_key(&display)).copied().unwrap_or(0);
+                    found.push((
+                        !is_git,
+                        name.to_lowercase(),
+                        json!({
+                            "path": display,
+                            "name": name,
+                            "is_git": is_git,
+                            "active_sessions": active,
+                        }),
+                    ));
+                    if found.len() >= 120 {
+                        break;
+                    }
+                }
+            }
+            found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            folders = found.into_iter().map(|(_, _, v)| v).collect();
+        }
+
+        Ok(json!({
+            "recent": recent,
+            "roots": quick_roots,
+            "current_path": current_path,
+            "parent_path": parent_path,
+            "folders": folders,
+        }))
+    })
+    .await
+    .map_err(|e| bad(e.to_string()))?
+    .map_err(bad)?;
+    Ok(Json(payload))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NewSessionRequest {
+    workspace: String,
+    #[serde(default)]
+    provider: Option<crate::providers::Provider>,
+    #[serde(default)]
+    bot_id: Option<String>,
+}
+
+async fn new_session(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Json(body): Json<NewSessionRequest>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state
+        .app
+        .as_ref()
+        .ok_or_else(|| bad("Desktop unavailable."))?;
+    let canon = clean_existing_dir(&body.workspace)
+        .ok_or_else(|| bad("Choose an existing project folder on your desktop."))?;
+    let roots = allowed_browse_roots(app);
+    if !path_within_roots(&canon, &roots) {
+        return Err(bad(
+            "Choose a project folder inside your user directory or an open workspace.",
+        ));
+    }
+    let workspace = strip_verbatim(&canon);
+
+    let sessions = app.state::<SessionLog>().summaries();
+    if sessions.len() >= 32 {
+        return Err(bad(
+            "Close a desktop conversation before starting another one.",
+        ));
+    }
+
+    let bot_profile = if let Some(bot_id) = body
+        .bot_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let profile = app.state::<crate::bots::Store>().get(bot_id).map_err(bad)?;
+        if !profile.enabled {
+            return Err(bad("This bot is disabled."));
+        }
+        Some(profile)
+    } else {
+        None
+    };
+
+    let provider = bot_profile
+        .as_ref()
+        .map(|p| p.provider)
+        .or(body.provider)
+        .unwrap_or(crate::providers::Provider::Muse);
+
+    let tab = uuid::Uuid::new_v4().to_string();
+    app.emit(
+        "remote-chat-open",
+        json!({
+            "tab_id": tab,
+            "workspace": workspace,
+            "provider": provider,
+            "bot": bot_profile,
+        }),
+    )
+    .map_err(|e| bad(e.to_string()))?;
+
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if let Some(session) = app
+            .state::<SessionLog>()
+            .summaries()
+            .into_iter()
+            .find(|s| s.id.starts_with(&format!("{tab}-agent-")))
+        {
+            return Ok(Json(json!({"id": session.id})));
+        }
+    }
+    Err(bad("The desktop has not opened the new conversation yet. Check Velum on your desktop before trying again."))
 }
 
 #[derive(Deserialize)]
@@ -2122,7 +2476,7 @@ mod tests {
             StatusCode::UNPROCESSABLE_ENTITY
         );
         assert_eq!(
-            router(state)
+            router(state.clone())
                 .oneshot(request(
                     "/api/sessions/one/attach",
                     Some(&token),
@@ -2132,6 +2486,38 @@ mod tests {
                 .unwrap()
                 .status(),
             StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request("/api/projects", None, None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request(
+                    "/api/sessions/new",
+                    Some(&token),
+                    Some(json!({"workspace":"C:\\project","provider":"muse"}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            router(state)
+                .oneshot(request(
+                    "/api/sessions/new",
+                    Some(&token),
+                    Some(json!({"workspace":"C:\\project","yolo":true}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
         );
     }
     #[tokio::test]

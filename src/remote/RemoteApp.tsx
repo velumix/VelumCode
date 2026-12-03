@@ -27,6 +27,8 @@ import ProviderWait from '../components/ProviderWait';
 import { attachment, chatSnapshot, type Diagnostics } from '../context';
 import { ClientMeasurement } from '../turnMeasurement';
 const ContextPanel = lazy(() => import('../components/ContextPanel'));
+const NewChatModal = lazy(() => import('./NewChatModal'));
+import type { ProjectsResponse } from './NewChatModal';
 
 interface Device { id: string; name: string; control: boolean }
 interface Pending { name: string; code: string; expires_at: number }
@@ -92,6 +94,7 @@ export default function RemoteApp() {
   const [memorySession,setMemorySession]=useState("");
   const [boardSession,setBoardSession]=useState("");
   const [botsOpen,setBotsOpen]=useState<""|"dashboard"|"profiles">("");
+  const [newChatOpen, setNewChatOpen] = useState(false);
   const [context, setContext] = useState<{id:string;snapshot:string}|null>(null);
   useEffect(() => { if (context && (!device || !sessions.some(s => s.id === context.id))) setContext(null); }, [context, device, sessions]);
   const [bots,setBots]=useState<BotProfile[]>([]);
@@ -189,7 +192,7 @@ export default function RemoteApp() {
   }
 
   const discardDrafts = () => { draftGeneration.current++; setDrafts({}); clearDrafts(); };
-  const forget = () => { setDevice(null); setSessions([]); setReplay(null); cache.current.clear(); setConnected(false); discardDrafts();setMemorySession("");setBoardSession("");setMemorySeed(undefined);setBotsOpen("");setBots([]); saveClaim(""); setClaim(""); };
+  const forget = () => { setDevice(null); setSessions([]); setReplay(null); cache.current.clear(); setConnected(false); discardDrafts();setMemorySession("");setBoardSession("");setMemorySeed(undefined);setBotsOpen("");setNewChatOpen(false);setBots([]); saveClaim(""); setClaim(""); };
   useEffect(() => {
     let disposed = false;
     const generation = draftGeneration.current;
@@ -201,7 +204,7 @@ export default function RemoteApp() {
     });
     return () => { disposed = true; };
   }, []);
-  useEffect(()=>{if(!device||!connected||(!boardSession&&!botsOpen))return;let alive=true;void api<BotView>('/bots',{action:'list'}).then(v=>{if(alive)setBots(v.profiles||[]);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[device,connected,boardSession,botsOpen]);
+  useEffect(()=>{if(!device||!connected||(!boardSession&&!botsOpen&&!newChatOpen))return;let alive=true;void api<BotView>('/bots',{action:'list'}).then(v=>{if(alive)setBots(v.profiles||[]);}).catch(e=>{if(alive)setError(String(e));});return()=>{alive=false;};},[device,connected,boardSession,botsOpen,newChatOpen]);
   useEffect(()=>{if(device && draftsReady)saveDrafts(drafts);},[drafts,device,draftsReady]);
   useEffect(()=>{if(device&&selected)saveSelection(selected);},[selected,device]);
 
@@ -423,7 +426,10 @@ export default function RemoteApp() {
       {signout && <div className="phone-signout"><p>You’ll need to scan a new QR code to reconnect.</p><button disabled={busy} onClick={() => void disconnect()}>Disconnect</button><button onClick={() => setSignout(false)}>Keep connected</button></div>}
     </section>}
     <div className="phone-conversations">
+    <div className="phone-conversations-row">
     <button className="phone-session-select" aria-expanded={listOpen} aria-controls="phone-sessions" onClick={() => setListOpen((value) => !value)}>{current?.bot&&<BotAvatar bot={current.bot} size={30}/>}<span><span className="phone-eyebrow">{current?.bot?.name||'Conversation'}</span><strong>{current?.title || "Your conversations"}</strong></span><Icon name="down" size={18} /></button>
+    {device.control && <button type="button" className="phone-new-chat-btn" aria-label="New conversation" title="Start a new conversation" disabled={!connected} onClick={() => { setListOpen(false); setNewChatOpen(true); }}><Icon name="plus" size={19} /></button>}
+    </div>
     {listOpen && <nav className="phone-sessions" id="phone-sessions" aria-label="Conversations">{sessions.map((session) => <button key={session.id} aria-current={session.id === selected ? "true" : undefined} onClick={() => { setSelected(session.id); setReplay(cache.current.get(session.id) || null); setListOpen(false); follow.current = true; setError(""); }}>{session.bot?<BotAvatar bot={session.bot} size={28}/>:<Icon name="chat" size={18}/>}<span><strong>{session.title}</strong><small>{session.bot?.name||providerNames[session.provider || "muse"]} · {session.workspace.split(/[\\/]/).filter(Boolean).pop()}</small></span><i className={session.running ? "working" : ""}>{session.running ? "Working" : session.status === "completed" ? "Done" : "Ready"}</i></button>)}</nav>}
     </div>
     {current && <details className="phone-assistant-controls" open={!settings.compactControls}><summary><span>{current.bot?.name || providerNames[current.provider || 'muse']}</span><span>Assistant settings<Icon name="down" size={13}/></span></summary><div className="phone-models"><ModelControls key={current.id} provider={current.provider || "muse"} options={current.options || defaultOptions} disabled={busy || !connected || current.running || !!current.queue?.items.length || !device.control} load={(provider, refresh) => api<ModelCatalog>(`/providers/${provider}/models?refresh=${refresh}`)} onChange={async (options) => {
@@ -437,7 +443,7 @@ export default function RemoteApp() {
     }} /></div></details>}
     {!connected && <div className="phone-reconnect" role="status">{usb ? "Check your USB cable and keep your desktop awake." : lan ? "Check your Wi-Fi connection and keep your desktop awake." : tunnel ? "Keep your desktop awake and Anywhere access enabled." : "Reconnect Tailscale and keep your desktop awake."} Your draft is safe.<button onClick={() => void refreshRef.current()}>Retry</button></div>}
     <div className="phone-transcript" ref={scroll} onScroll={() => { const el = scroll.current; if (el) { follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; setLatest(!follow.current); } }}>
-      {!sessions.length ? <div className="phone-empty"><Icon name="chat" size={32} /><h2>No conversations yet</h2><p>Open an Agent conversation on your desktop. It will appear here automatically.</p></div> : !view.blocks.length && !replay?.interactions?.requests.length ? <div className="phone-empty"><VelumMark size={64} /><h2>What’s next?</h2><p>Send a message to your desktop agent. Your files and tools stay on your computer.</p></div> : null}
+      {!sessions.length ? <div className="phone-empty"><Icon name="chat" size={32} /><h2>No conversations yet</h2><p>{device.control ? "Pick a project folder on your desktop to start a new conversation right from your phone." : "Open an Agent conversation on your desktop. It will appear here automatically."}</p>{device.control && <button type="button" className="phone-primary phone-empty-cta" disabled={!connected} onClick={() => setNewChatOpen(true)}>Start new conversation<Icon name="plus" size={18} /></button>}</div> : !view.blocks.length && !replay?.interactions?.requests.length ? <div className="phone-empty"><VelumMark size={64} /><h2>What’s next?</h2><p>Send a message to your desktop agent. Your files and tools stay on your computer.</p></div> : null}
       {replay?.truncated && <p className="phone-history-note">Showing recent activity. Earlier messages remain in the desktop conversation.</p>}
       {groupActivity(view.blocks,settings.groupActivity).map(row=>{
         if(row.kind==='activity_group'){
@@ -536,5 +542,22 @@ export default function RemoteApp() {
       setDrafts(previous => ({...previous, [context.id]:(previous[context.id] || '') + extra})); setContext(null);
     } : undefined}/></Suspense>}
     {appearanceOpen && <Suspense fallback={null}><SettingsPanel phone onClose={() => setAppearanceOpen(false)} /></Suspense>}
+    {newChatOpen && device.control && <Suspense fallback={null}><NewChatModal
+      initialWorkspace={current?.workspace}
+      initialProvider={current?.provider}
+      initialBotId={current?.bot?.id}
+      bots={bots}
+      loadProjects={(path) => api<ProjectsResponse>(path ? `/projects?path=${encodeURIComponent(path)}` : '/projects')}
+      onCreate={async (args) => {
+        const opened = await api<{ id: string }>('/sessions/new', args);
+        setSelected(opened.id);
+        setReplay(null);
+        setNewChatOpen(false);
+        follow.current = true;
+        setError("");
+        await refreshRef.current();
+      }}
+      onClose={() => setNewChatOpen(false)}
+    /></Suspense>}
   </main>;
 }

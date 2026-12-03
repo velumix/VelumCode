@@ -251,6 +251,15 @@ export default function App() {
   useEffect(()=>{const registration=listen<{tab_id:string;bot:BotProfile;workspace:string}>('bot-chat-open',({payload})=>{
     setTabs(tabs=>{if(tabs.length>=32||tabs.some(t=>t.id===payload.tab_id))return tabs;return [...tabs,{...createTab(++counter.current,payload.bot.provider),id:payload.tab_id,bot_id:payload.bot.id,title:payload.bot.name,options:payload.bot.options,skill_ids:[...(payload.bot.skill_ids||[])],workspace:payload.workspace}];});
   });return()=>{void registration.then(off=>off());};},[]);
+  useEffect(()=>{const registration=listen<{tab_id:string;workspace:string;provider:Provider;bot?:BotProfile|null}>('remote-chat-open',({payload})=>{
+    setTabs(tabs=>{if(tabs.length>=32||tabs.some(t=>t.id===payload.tab_id))return tabs;
+      const base = createTab(++counter.current, payload.bot?.provider || payload.provider || 'muse');
+      const next: Tab = payload.bot
+        ? { ...base, id: payload.tab_id, bot_id: payload.bot.id, title: payload.bot.name, options: payload.bot.options, skill_ids: [...(payload.bot.skill_ids || [])], workspace: payload.workspace }
+        : { ...base, id: payload.tab_id, workspace: payload.workspace };
+      return [...tabs, next];
+    });
+  });return()=>{void registration.then(off=>off());};},[]);
   const handlesRef = useRef(new Map<string, TerminalHandles>());
   const pluginHandles = useRef(new Map<string, PluginChatHandle>());
   const handlePlugin = useCallback((id: string, handle: PluginChatHandle | null) => {

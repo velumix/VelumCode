@@ -100,6 +100,56 @@ body { background: var(--phone-bg); }
 @media (min-width: 761px) { .phone-app { border-left: 1px solid var(--accent-border); border-right: 1px solid var(--accent-border); } .phone-transcript { padding: 30px 40px; } }
 @media (prefers-reduced-motion: reduce) { .phone-pulse { animation: none; } }
 .phone-conversations { position: relative; flex: 0 0 auto; }
+.phone-conversations-row { display: flex; align-items: stretch; border-bottom: 1px solid var(--accent-border); background: var(--accent-dim); }
+.phone-conversations-row .phone-session-select { flex: 1; min-width: 0; border-bottom: 0; background: transparent; }
+.phone-new-chat-btn { display: grid; place-items: center; width: 48px; flex: 0 0 48px; border: 0; border-left: 1px solid var(--accent-border); background: transparent; color: var(--text); cursor: pointer; }
+.phone-new-chat-btn:hover { background: var(--accent-dim); }
+.phone-new-chat-btn:disabled { opacity: .45; cursor: default; }
+.phone-empty-cta { max-width: 260px; margin-top: 18px; }
+.phone-sheet-backdrop { position: fixed; inset: 0; z-index: 25; background: rgba(0, 0, 0, .62); display: flex; align-items: flex-end; justify-content: center; padding: 12px; }
+.phone-new-chat { width: min(560px, 100%); max-height: min(88dvh, 720px); display: flex; flex-direction: column; background: var(--phone-bg); border: 1px solid var(--accent-border); border-radius: 18px; overflow: hidden; box-shadow: 0 20px 50px #000b; }
+.phone-new-chat-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--accent-border); }
+.phone-new-chat-head h2 { margin: 0; font-size: calc(16px * var(--ui-scale)); font-weight: 600; }
+.phone-new-chat-head p { margin: 3px 0 0; font-size: calc(11.5px * var(--ui-scale)); color: var(--muted); }
+.phone-new-chat-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 16px; }
+.phone-picker-section { display: flex; flex-direction: column; gap: 10px; }
+.phone-picker-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.phone-picker-label { font-size: calc(11.5px * var(--ui-scale)); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.phone-picker-tabs { display: inline-flex; gap: 4px; background: var(--phone-panel); padding: 3px; border-radius: 999px; border: 1px solid var(--accent-border); }
+.phone-picker-tabs button { min-height: 28px; padding: 0 11px; border: 0; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; cursor: pointer; }
+.phone-picker-tabs button.active { background: var(--blue); color: var(--text); }
+.phone-picker-search { display: flex; align-items: center; gap: 8px; padding: 0 11px; min-height: 40px; border: 1px solid var(--accent-border); border-radius: 11px; background: var(--phone-panel); color: var(--muted); }
+.phone-picker-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: calc(14px * var(--ui-scale)); outline: none; }
+.phone-picker-roots { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.phone-picker-roots::-webkit-scrollbar { display: none; }
+.phone-picker-roots button { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0 10px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--phone-panel); color: var(--text); font: inherit; font-size: calc(11.5px * var(--ui-scale)); white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+.phone-picker-roots button.active { border-color: var(--blue); background: var(--selection); }
+.phone-picker-crumb { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; background: var(--phone-panel); border: 1px solid var(--accent-border); font-size: calc(12px * var(--ui-scale)); }
+.phone-picker-crumb span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.phone-crumb-up, .phone-crumb-use { min-height: 30px; padding: 0 10px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-dim); color: var(--text); font: inherit; font-size: calc(11px * var(--ui-scale)); font-weight: 500; cursor: pointer; flex-shrink: 0; }
+.phone-crumb-use.active { border-color: var(--blue); background: var(--blue); }
+.phone-picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 240px; overflow-y: auto; }
+.phone-picker-empty { margin: 8px 0; font-size: calc(12px * var(--ui-scale)); color: var(--muted); text-align: center; }
+.phone-project-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; min-height: 50px; border: 1px solid var(--accent-border); border-radius: 11px; background: var(--phone-panel); color: var(--text); cursor: pointer; }
+.phone-project-row.selected, .phone-browse-row.selected { border-color: var(--blue); background: var(--selection); }
+.phone-project-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.phone-project-info strong { font-size: calc(13px * var(--ui-scale)); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-project-info small { font-size: calc(10.5px * var(--ui-scale)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-project-badge { font-size: calc(10px * var(--ui-scale)); color: var(--muted); padding: 2px 7px; border-radius: 999px; border: 1px solid var(--accent-border); background: var(--phone-bg); flex-shrink: 0; }
+.phone-browse-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; min-height: 50px; border: 1px solid var(--accent-border); border-radius: 11px; background: var(--phone-panel); }
+.phone-browse-open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); text-align: left; padding: 6px 0; cursor: pointer; }
+.phone-browse-pick { min-height: 34px; padding: 0 11px; border: 1px solid var(--accent-border); border-radius: 8px; background: var(--accent-dim); color: var(--text); font: inherit; font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; }
+.phone-browse-pick.active { border-color: var(--blue); background: var(--blue); }
+.phone-assistant-pills { display: flex; gap: 7px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.phone-assistant-pills::-webkit-scrollbar { display: none; }
+.phone-assistant-pill { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 0 12px; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--phone-panel); color: var(--text); font: inherit; font-size: calc(12px * var(--ui-scale)); font-weight: 500; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+.phone-assistant-pill.active { border-color: var(--blue); background: var(--selection); }
+.phone-new-chat-foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--accent-border); background: var(--phone-panel); }
+.phone-new-chat-summary { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.phone-new-chat-summary strong { font-size: calc(13px * var(--ui-scale)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-new-chat-summary small { font-size: calc(11px * var(--ui-scale)); color: var(--muted); }
+.phone-new-chat-start { min-height: 44px; padding: 0 18px; border: 0; border-radius: 11px; background: var(--blue); color: var(--text); font: inherit; font-size: calc(13.5px * var(--ui-scale)); font-weight: 600; cursor: pointer; flex-shrink: 0; }
+.phone-new-chat-start:disabled { opacity: .45; cursor: default; }
 .phone-tools { display: flex; gap: 4px; padding: 2px 12px; border-bottom: 1px solid var(--accent-border); flex: 0 0 auto; }
 .phone-tools button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: calc(11px * var(--ui-scale)); cursor: pointer; }
 .phone-tools button:hover { background: var(--accent-dim); }

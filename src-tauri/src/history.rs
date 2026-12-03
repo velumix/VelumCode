@@ -246,6 +246,26 @@ impl HistoryState {
         self.bindings.lock().unwrap().remove(id);
         Ok(())
     }
+    pub fn recent_workspaces(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for binding in self.bindings.lock().unwrap().values() {
+            if !binding.workspace.trim().is_empty() {
+                out.push(binding.workspace.clone());
+            }
+        }
+        let desktop = self.desktop.lock().unwrap().clone();
+        if let Some(tabs) = desktop.and_then(|v| v.get("tabs").and_then(|t| t.as_array()).cloned())
+        {
+            for tab in tabs {
+                if let Some(ws) = tab.get("workspace").and_then(|w| w.as_str()) {
+                    if !ws.trim().is_empty() {
+                        out.push(ws.to_owned());
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 pub fn setup(app: &tauri::AppHandle) {
