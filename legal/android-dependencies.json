@@ -1,10 +1,10 @@
 {
     "schemaVersion": 1,
-    "appVersion": "0.7.46",
+    "appVersion": "0.7.47",
     "scope": "Resolved Android releaseRuntimeClasspath artifacts, before R8 shrinking; includes transitive runtime dependencies and provided archive notices. Build tools, test dependencies and Android system WebView are separate.",
     "inputNormalization": "UTF-8 text with LF line endings; artifact and notice hashes use original bytes",
     "inputs": {
-        "android/app/build.gradle": "3c78d21b2a06637dc2034f8d8527d9aa452a2404ddd0054be4c78a298c7bfa42",
+        "android/app/build.gradle": "c3305942405ff92bce9fac2bd684a64c91e215b0dbbd3b991af51240f53d5849",
         "legal/upstream/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
     "packages": [
