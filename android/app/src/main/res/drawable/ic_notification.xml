@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <!-- Velum V wings -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M24,37 H86 L128,140 L170,37 H232 L128,233 Z" />
+    <!-- Cut diamond core -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M128,34 L157,71.5 L128,111 L99,71.5 Z" />
+</vector>

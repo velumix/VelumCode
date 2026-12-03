@@ -1,5 +1,6 @@
 package com.velumix.musecode.phone;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -10,6 +11,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.http.SslError;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,6 +51,8 @@ import com.google.zxing.client.android.Intents;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -86,7 +90,20 @@ public final class MainActivity extends AppCompatActivity {
             + "})()";
     private volatile boolean updateBusy;
     private File pendingUpdateApk;
+    private String pendingSessionId;
     private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
+    private final ActivityResultLauncher<String> notificationPermissionLauncher = registerForActivityResult(
+            new ActivityResultContracts.RequestPermission(), granted -> {
+                if (granted) {
+                    preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_ENABLED, true).apply();
+                    syncNotificationWatcher(false);
+                    Toast.makeText(this, R.string.alerts_enabled_toast, Toast.LENGTH_SHORT).show();
+                } else {
+                    preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_ENABLED, false).apply();
+                    BotNotificationService.stop(this);
+                    Toast.makeText(this, R.string.alerts_denied_toast, Toast.LENGTH_LONG).show();
+                }
+            });
     private final ActivityResultLauncher<Intent> installPermissionLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(), result -> {
                 File apk = pendingUpdateApk;
@@ -127,6 +144,7 @@ public final class MainActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         preferences = getSharedPreferences("desktop", MODE_PRIVATE);
+        BotNotificationService.ensureChannels(this);
         web = findViewById(R.id.web);
         welcome = findViewById(R.id.welcome);
         progress = findViewById(R.id.progress);
@@ -153,6 +171,7 @@ public final class MainActivity extends AppCompatActivity {
                 moveTaskToBack(true);
             }
         });
+        acceptSessionIntent(getIntent());
         if (acceptUsbIntent(getIntent())) {
             scheduleStartupUpdateCheck();
             return;
@@ -168,7 +187,39 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        acceptUsbIntent(intent);
+        acceptSessionIntent(intent);
+        if (!acceptUsbIntent(intent)) {
+            applyPendingSession();
+        }
+    }
+
+    private void acceptSessionIntent(Intent intent) {
+        if (intent == null) return;
+        String sessionId = intent.getStringExtra(BotNotificationService.EXTRA_SESSION_ID);
+        intent.removeExtra(BotNotificationService.EXTRA_SESSION_ID);
+        if (sessionId == null) return;
+        String trimmed = sessionId.trim();
+        if (!trimmed.isEmpty() && trimmed.length() <= 200) {
+            pendingSessionId = trimmed;
+        }
+    }
+
+    private void applyPendingSession() {
+        String sessionId = pendingSessionId;
+        if (sessionId == null || web == null || desktop == null
+                || web.getVisibility() != View.VISIBLE || !desktop.contains(web.getUrl())) {
+            return;
+        }
+        pendingSessionId = null;
+        String quoted = JSONObject.quote(sessionId);
+        String js = "(function(){"
+                + "var id=" + quoted + ";"
+                + "try{localStorage.setItem('velum-phone-session',id);}catch(e){}"
+                + "var ev=new CustomEvent('velum-select-session',{detail:id,cancelable:true});"
+                + "window.dispatchEvent(ev);"
+                + "if(!ev.defaultPrevented){location.reload();}"
+                + "})()";
+        web.evaluateJavascript(js, null);
     }
 
     private boolean acceptUsbIntent(Intent intent) {
@@ -246,6 +297,8 @@ public final class MainActivity extends AppCompatActivity {
                     web.clearHistory();
                     CookieManager.getInstance().flush();
                     ((TextView) findViewById(R.id.desktop_name)).setText(connectionLabel(desktop));
+                    applyPendingSession();
+                    syncNotificationWatcher(true);
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -522,6 +575,9 @@ public final class MainActivity extends AppCompatActivity {
         menu.getMenu().add(R.string.paste_link).setOnMenuItemClickListener(item -> { enterAddress(); return true; });
         menu.getMenu().add(R.string.usb_title).setOnMenuItemClickListener(item -> { connectUsb(); return true; });
         menu.getMenu().add(R.string.open_tailscale).setOnMenuItemClickListener(item -> { openTailscale(); return true; });
+        boolean alertsActive = isAlertsEnabled() && BotNotificationService.hasNotificationPermission(this);
+        menu.getMenu().add(alertsActive ? R.string.alerts_menu_on : R.string.alerts_menu_off)
+                .setOnMenuItemClickListener(item -> { toggleAlerts(); return true; });
         menu.getMenu().add(R.string.check_updates).setOnMenuItemClickListener(item -> { checkForAppUpdate(true); return true; });
         menu.getMenu().add(R.string.forget).setOnMenuItemClickListener(item -> {
             new AlertDialog.Builder(this).setTitle(R.string.forget).setMessage(R.string.forget_message)
@@ -533,6 +589,9 @@ public final class MainActivity extends AppCompatActivity {
 
     private void forgetDesktop() {
         cancelPicture();
+        pendingSessionId = null;
+        BotNotificationService.stop(this);
+        BotNotificationService.clearAllNotifications(this);
         handler.removeCallbacks(connectionTimeout);
         handler.removeCallbacks(usbRetry);
         web.stopLoading();
@@ -562,16 +621,67 @@ public final class MainActivity extends AppCompatActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        BotNotificationService.setAppForeground(this, true);
         if (web != null) {
             web.onResume();
             if (loadFailed && desktop != null) loadConnection();
+            else if (desktop != null && web.getVisibility() == View.VISIBLE) {
+                syncNotificationWatcher(false);
+            }
         }
     }
     @Override protected void onPause() {
         resumed = false;
+        BotNotificationService.setAppForeground(this, false);
         handler.removeCallbacks(usbRetry);
         if (web != null) web.onPause();
         super.onPause();
+    }
+
+    private boolean isAlertsEnabled() {
+        return preferences != null && preferences.getBoolean(BotNotificationService.PREF_ALERTS_ENABLED, true);
+    }
+
+    private void syncNotificationWatcher(boolean promptIfNeeded) {
+        if (desktop == null || !isAlertsEnabled()) {
+            BotNotificationService.stop(this);
+            return;
+        }
+        if (BotNotificationService.hasNotificationPermission(this)) {
+            if (!"robolectric".equalsIgnoreCase(Build.FINGERPRINT)) {
+                BotNotificationService.sync(this, desktop.origin, true);
+            }
+            return;
+        }
+        if (promptIfNeeded
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && !"robolectric".equalsIgnoreCase(Build.FINGERPRINT)
+                && !preferences.getBoolean(BotNotificationService.PREF_ALERTS_PROMPTED, false)) {
+            preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_PROMPTED, true).apply();
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+        }
+    }
+
+    private void toggleAlerts() {
+        boolean currentlyActive = isAlertsEnabled() && BotNotificationService.hasNotificationPermission(this);
+        if (currentlyActive) {
+            preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_ENABLED, false).apply();
+            BotNotificationService.stop(this);
+            BotNotificationService.clearAllNotifications(this);
+            Toast.makeText(this, R.string.alerts_disabled_toast, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_ENABLED, true).apply();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && !BotNotificationService.hasNotificationPermission(this)) {
+            preferences.edit().putBoolean(BotNotificationService.PREF_ALERTS_PROMPTED, true).apply();
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS);
+            return;
+        }
+        if (desktop != null) {
+            BotNotificationService.sync(this, desktop.origin, true);
+        }
+        Toast.makeText(this, R.string.alerts_enabled_toast, Toast.LENGTH_SHORT).show();
     }
     @Override protected void onStop() { CookieManager.getInstance().flush(); super.onStop(); }
     private void scheduleStartupUpdateCheck() {

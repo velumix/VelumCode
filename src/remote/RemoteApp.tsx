@@ -107,6 +107,22 @@ export default function RemoteApp() {
     return () => window.removeEventListener("keydown", onKey);
   }, [listOpen, installHelp]);
 
+  useEffect(() => {
+    const onSelect = (event: Event) => {
+      const id = (event as CustomEvent<unknown>).detail;
+      if (typeof id !== "string" || !id || id.length > 200) return;
+      event.preventDefault();
+      setSelected(id);
+      setReplay(cache.current.get(id) || null);
+      setListOpen(false); setBotsOpen(""); setBoardSession(""); setMemorySession(""); setInstallHelp(false);
+      follow.current = true;
+      setError("");
+      void refreshRef.current();
+    };
+    window.addEventListener("velum-select-session", onSelect);
+    return () => window.removeEventListener("velum-select-session", onSelect);
+  }, []);
+
   useEffect(()=>{setCorrection(null);},[selected,device?.id]);
   const cache = useRef(new Map<string, Replay>());
   const scroll = useRef<HTMLDivElement>(null);

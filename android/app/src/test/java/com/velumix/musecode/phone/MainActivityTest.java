@@ -275,4 +275,24 @@ public class MainActivityTest {
             activity.finish();
         }
     }
+    @Test public void notificationTapDeepLinksToSessionAndClearsIntentExtra() {
+        String tsOrigin = "https://desktop.tail123.ts.net:8443";
+        android.content.Intent intent = new android.content.Intent()
+                .putExtra(BotNotificationService.EXTRA_SESSION_ID, "session-42");
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            MainActivity activity = controller.get();
+            assertFalse(activity.getIntent().hasExtra(BotNotificationService.EXTRA_SESSION_ID));
+            activity.acceptAddress(tsOrigin);
+            WebView web = activity.findViewById(R.id.web);
+            web.getWebViewClient().onPageFinished(web, tsOrigin + "/");
+            String evaluated = shadowOf(web).getLastEvaluatedJavascript();
+            assertNotNull(evaluated);
+            assertTrue(evaluated.contains("velum-select-session"));
+            assertTrue(evaluated.contains("session-42"));
+            assertTrue(BotNotificationService.isAppForeground());
+            controller.pause();
+            assertFalse(BotNotificationService.isAppForeground());
+            activity.finish();
+        }
+    }
 }
