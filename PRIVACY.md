@@ -2,7 +2,7 @@
 
 **DRAFT FOR OWNER AND LEGAL REVIEW — NOT YET A FINAL PUBLISHER NOTICE.**
 
-Behavior reviewed: desktop 0.7.52 and Android companion 0.7.52, December 3, 2026.
+Behavior reviewed: desktop 0.7.53 and Android companion 0.7.53, December 3, 2026.
 Effective date: **[EFFECTIVE_DATE]**.
 Publisher: **[PUBLISHER_LEGAL_NAME]**, **[PUBLISHER_COUNTRY_AND_STATE]**.
 Privacy contact: **[PRIVACY_CONTACT_EMAIL]**.
