@@ -1,10 +1,10 @@
 {
     "schemaVersion": 1,
-    "appVersion": "0.6.7",
+    "appVersion": "0.7.46",
     "scope": "Resolved Android releaseRuntimeClasspath artifacts, before R8 shrinking; includes transitive runtime dependencies and provided archive notices. Build tools, test dependencies and Android system WebView are separate.",
     "inputNormalization": "UTF-8 text with LF line endings; artifact and notice hashes use original bytes",
     "inputs": {
-        "android/app/build.gradle": "0c311bd344b0e1b13da5e9ffffe82739f85be6d2dc0e0ae322140835b9582fe7",
+        "android/app/build.gradle": "3c78d21b2a06637dc2034f8d8527d9aa452a2404ddd0054be4c78a298c7bfa42",
         "legal/upstream/Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
     },
     "packages": [
@@ -23,9 +23,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -53,9 +51,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -79,9 +75,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -105,9 +99,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -131,9 +123,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -157,9 +147,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -183,9 +171,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -209,9 +195,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -235,9 +219,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -261,9 +243,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -287,9 +267,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -317,9 +295,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -343,9 +319,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -369,9 +343,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -395,9 +367,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -421,9 +391,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -447,9 +415,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -473,9 +439,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -499,9 +463,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -525,9 +487,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -551,9 +511,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -577,9 +535,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -603,9 +559,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -629,9 +583,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -655,9 +607,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -681,9 +631,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -707,9 +655,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -733,9 +679,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -759,9 +703,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -785,9 +727,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "The Android Open Source Project",
             "notices": [
                 {
@@ -815,9 +755,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -841,9 +779,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -867,9 +803,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -893,9 +827,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -919,9 +851,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -945,9 +875,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -971,9 +899,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -997,9 +923,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1081,9 +1005,7 @@
                     "url": "https://github.com/journeyapps/zxing-android-embedded/blob/master/COPYING"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1107,9 +1029,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1133,9 +1053,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1159,9 +1077,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1185,9 +1101,7 @@
                     "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1211,9 +1125,7 @@
                     "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1237,9 +1149,7 @@
                     "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
@@ -1263,9 +1173,7 @@
                     "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
                 }
             ],
-            "inheritedLicensePoms": [
-
-            ],
+            "inheritedLicensePoms": [],
             "organization": "",
             "notices": [
                 {
