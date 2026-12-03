@@ -116,4 +116,22 @@
     <string name="shortcut_qr_long">Scan Desktop QR Code</string>
     <string name="shortcut_usb_short">Connect USB</string>
     <string name="shortcut_usb_long">Connect Desktop Over USB</string>
+    <string name="widget_title">Bot Activity</string>
+    <string name="widget_description">Live desktop bot status, pending approvals, and 1-tap session jumps.</string>
+    <string name="widget_refresh">Refresh bot activity</string>
+    <string name="widget_empty">Open Velum Code to pair with your desktop.</string>
+    <string name="widget_no_sessions">No open conversations on your desktop.</string>
+    <string name="widget_footer_tap">Tap to open Velum Code</string>
+    <string name="widget_updated">Updated %1$s</string>
+    <string name="widget_status_unpaired">Not paired</string>
+    <string name="widget_status_offline">Offline</string>
+    <string name="widget_status_idle">Ready</string>
+    <string name="widget_badge_working">%1$d working</string>
+    <string name="widget_badge_waiting">%1$d approval</string>
+    <string name="widget_row_approval">Approval</string>
+    <string name="widget_row_working">Working</string>
+    <string name="widget_row_done">Done</string>
+    <string name="widget_row_failed">Failed</string>
+    <string name="widget_row_blocked">Blocked</string>
+    <string name="widget_row_ready">Ready</string>
 </resources>

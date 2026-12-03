@@ -308,6 +308,7 @@ public final class BotNotificationService extends Service {
                 int meCode = refreshDeviceControl(address, cookie);
                 if (meCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
                     clearAllNotifications(this);
+                    BotDashboardWidgetProvider.clear(this);
                     stopSelf();
                     return;
                 }
@@ -316,6 +317,7 @@ public final class BotNotificationService extends Service {
                         backoffMs = 3_000L;
                         continue;
                     }
+                    BotDashboardWidgetProvider.publishOffline(this);
                     updateOngoingText(getString(R.string.notif_watcher_reconnecting));
                     sleepInterruptibly(backoffMs);
                     backoffMs = Math.min(20_000L, backoffMs * 2);
@@ -324,6 +326,7 @@ public final class BotNotificationService extends Service {
 
                 if (!pollSessions(address, cookie)) {
                     clearAllNotifications(this);
+                    BotDashboardWidgetProvider.clear(this);
                     stopSelf();
                     return;
                 }
@@ -333,6 +336,7 @@ public final class BotNotificationService extends Service {
                 boolean revoked = listenEvents(address, cookie);
                 if (revoked) {
                     clearAllNotifications(this);
+                    BotDashboardWidgetProvider.clear(this);
                     stopSelf();
                     return;
                 }
@@ -342,6 +346,7 @@ public final class BotNotificationService extends Service {
                     backoffMs = 3_000L;
                     continue;
                 }
+                BotDashboardWidgetProvider.publishOffline(this);
                 updateOngoingText(getString(R.string.notif_watcher_reconnecting));
                 sleepInterruptibly(backoffMs);
                 backoffMs = Math.min(20_000L, backoffMs * 2);
@@ -393,6 +398,7 @@ public final class BotNotificationService extends Service {
         }
 
         List<BotNotificationTracker.SessionSnapshot> sessions = BotNotificationTracker.parseSessions(body);
+        BotDashboardWidgetProvider.publishSnapshot(this, address, sessions);
         BotNotificationTracker.Summary summary = tracker.update(sessions, appForeground);
         updateOngoingSummary(summary);
 

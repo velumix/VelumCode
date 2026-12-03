@@ -493,6 +493,7 @@ public final class MainActivity extends AppCompatActivity {
                     applyPendingPanel();
                     deliverPendingShare();
                     syncNotificationWatcher(true);
+                    BotDashboardWidgetProvider.triggerRefresh(MainActivity.this);
                 }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -945,6 +946,7 @@ public final class MainActivity extends AppCompatActivity {
         pendingSessionId = null;
         BotNotificationService.stop(this);
         BotNotificationService.clearAllNotifications(this);
+        BotDashboardWidgetProvider.clear(this);
         handler.removeCallbacks(connectionTimeout);
         handler.removeCallbacks(usbRetry);
         handler.removeCallbacks(networkHealthCheck);
