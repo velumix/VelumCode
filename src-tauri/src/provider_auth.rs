@@ -43,17 +43,17 @@ struct Session {
     child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
     _master: Mutex<Box<dyn MasterPty + Send>>,
 }
+fn is_active_phase(phase: &str) -> bool {
+    matches!(phase, "starting" | "browser" | "code" | "verifying")
+}
 impl Session {
     fn active(&self) -> bool {
-        matches!(
-            self.snapshot.lock().unwrap().phase,
-            "starting" | "code" | "verifying"
-        )
+        is_active_phase(self.snapshot.lock().unwrap().phase)
     }
     fn finish(&self, phase: &'static str, message: &'static str) {
         {
             let mut state = self.snapshot.lock().unwrap();
-            if !matches!(state.phase, "starting" | "code" | "verifying") {
+            if !is_active_phase(state.phase) {
                 return;
             }
             *state = Snapshot {
@@ -718,6 +718,39 @@ pub fn claude_login_cancel(state: State<AuthState>, id: String) {
     antigravity_login_cancel(state, id);
 }
 
+pub async fn providers_auth_overview() -> serde_json::Value {
+    tauri::async_runtime::spawn_blocking(|| {
+        use crate::providers::Provider;
+        let claude_path = Provider::Claude.resolve();
+        let claude_status = claude_path
+            .as_deref()
+            .and_then(|p| read_claude_auth_status(p).ok());
+        serde_json::json!({
+            "claude": {
+                "installed": claude_path.is_some(),
+                "status": claude_status,
+            },
+            "antigravity": {
+                "installed": Provider::Antigravity.resolve().is_some(),
+            },
+            "codex": {
+                "installed": Provider::Codex.resolve().is_some(),
+            },
+            "bonsai": {
+                "installed": Provider::Bonsai.resolve().is_some(),
+            },
+            "muse": {
+                "installed": Provider::Muse.resolve().is_some(),
+            },
+            "opencode": {
+                "installed": Provider::OpenCode.resolve().is_some(),
+            },
+        })
+    })
+    .await
+    .unwrap_or_else(|_| serde_json::json!({}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -780,5 +813,15 @@ mod tests {
         assert!(claude_login_error(
             "Login failed: Request failed with status code 400"
         ));
+    }
+    #[test]
+    fn browser_phase_stays_active_until_claude_finishes() {
+        assert!(is_active_phase("starting"));
+        assert!(is_active_phase("browser"));
+        assert!(is_active_phase("code"));
+        assert!(is_active_phase("verifying"));
+        assert!(!is_active_phase("complete"));
+        assert!(!is_active_phase("error"));
+        assert!(!is_active_phase("cancelled"));
     }
 }

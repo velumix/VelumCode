@@ -1151,6 +1151,7 @@ fn router(state: WebState) -> Router {
         .route("/api/sessions/{id}/respond", post(respond))
         .route("/api/sessions/{id}/queue", post(queue))
         .route("/api/sessions/{id}/stop", post(stop))
+        .route("/api/sessions/{id}/close", post(close_session))
         .route("/api/sessions/{id}/options", post(configure))
         .route("/api/sessions/{id}/permissions", post(set_permissions))
         .route(
@@ -1165,6 +1166,8 @@ fn router(state: WebState) -> Router {
         .route("/api/sessions/{id}/bots/{bot}/chat", post(bot_chat))
         .route("/api/sessions/{id}/automation", post(automation_request))
         .route("/api/sessions/{id}/diagnostics", get(diagnostics))
+        .route("/api/providers/auth", get(providers_auth))
+        .route("/api/providers/auth/action", post(providers_auth_action))
         .route("/api/providers/{provider}/models", get(models))
         .route("/api/events", get(events))
         .fallback(asset)
@@ -2188,6 +2191,144 @@ async fn stop(
     Ok(Json(json!({"ok":true})))
 }
 
+async fn close_session(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    let tab_id = id
+        .split_once("-agent-")
+        .map(|(tab, _)| tab)
+        .unwrap_or(&id)
+        .to_owned();
+    app.emit("remote-chat-close", json!({"tab_id": tab_id}))
+        .map_err(|e| bad(e.to_string()))?;
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        if !app
+            .state::<SessionLog>()
+            .summaries()
+            .iter()
+            .any(|s| s.id == id)
+        {
+            break;
+        }
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn providers_auth(State(state): State<WebState>, headers: HeaderMap) -> ApiResult {
+    authenticate(&state, &headers, false)?;
+    Ok(Json(crate::provider_auth::providers_auth_overview().await))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum ProviderAuthAction {
+    ClaudeStart {
+        id: String,
+        #[serde(default)]
+        mode: Option<String>,
+    },
+    ClaudeStatus {
+        id: String,
+    },
+    ClaudeCancel {
+        id: String,
+    },
+    ClaudeLogout {},
+    AntigravityStart {
+        id: String,
+    },
+    AntigravityStatus {
+        id: String,
+    },
+    AntigravitySubmit {
+        id: String,
+        code: String,
+    },
+    AntigravityCancel {
+        id: String,
+    },
+}
+
+async fn providers_auth_action(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Json(action): Json<ProviderAuthAction>,
+) -> ApiResult {
+    authenticate(&state, &headers, true)?;
+    let app = state.app.ok_or_else(|| bad("Desktop unavailable."))?;
+    match action {
+        ProviderAuthAction::ClaudeStart { id, mode } => {
+            crate::provider_auth::claude_login_start(
+                app.clone(),
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+                mode,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!({"ok": true})))
+        }
+        ProviderAuthAction::ClaudeStatus { id } => {
+            let snap = crate::provider_auth::claude_login_status(
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!(snap)))
+        }
+        ProviderAuthAction::ClaudeCancel { id } => {
+            crate::provider_auth::claude_login_cancel(
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+            );
+            Ok(Json(json!({"ok": true})))
+        }
+        ProviderAuthAction::ClaudeLogout {} => {
+            let status = crate::provider_auth::claude_auth_logout()
+                .await
+                .map_err(bad)?;
+            Ok(Json(json!(status)))
+        }
+        ProviderAuthAction::AntigravityStart { id } => {
+            crate::provider_auth::antigravity_login_start(
+                app.clone(),
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!({"ok": true})))
+        }
+        ProviderAuthAction::AntigravityStatus { id } => {
+            let snap = crate::provider_auth::antigravity_login_status(
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!(snap)))
+        }
+        ProviderAuthAction::AntigravitySubmit { id, code } => {
+            crate::provider_auth::antigravity_login_submit(
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+                code,
+            )
+            .map_err(bad)?;
+            Ok(Json(json!({"ok": true})))
+        }
+        ProviderAuthAction::AntigravityCancel { id } => {
+            crate::provider_auth::antigravity_login_cancel(
+                app.state::<crate::provider_auth::AuthState>(),
+                id,
+            );
+            Ok(Json(json!({"ok": true})))
+        }
+    }
+}
+
 async fn events(State(state): State<WebState>, headers: HeaderMap) -> Result<Response, ApiError> {
     authenticate(&state, &headers, false)?;
     let mut receiver = state.core.changes.subscribe();
@@ -2508,7 +2649,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         assert_eq!(
-            router(state)
+            router(state.clone())
                 .oneshot(request(
                     "/api/sessions/new",
                     Some(&token),
@@ -2518,6 +2659,50 @@ mod tests {
                 .unwrap()
                 .status(),
             StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request("/api/providers/auth", None, None))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request(
+                    "/api/providers/auth/action",
+                    Some(&token),
+                    Some(json!({"action":"claude_logout"}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            router(state.clone())
+                .oneshot(request(
+                    "/api/providers/auth/action",
+                    Some(&token),
+                    Some(json!({"action":"claude_logout","extra":1}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        assert_eq!(
+            router(state)
+                .oneshot(request(
+                    "/api/sessions/one/close",
+                    Some(&token),
+                    Some(json!({}))
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
         );
     }
     #[tokio::test]

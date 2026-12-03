@@ -350,6 +350,47 @@ async function boot(page: Page, paired = true, control = true, provider = "muse"
         ] : [],
       });
     }
+    if (url.pathname === "/api/providers/auth") {
+      return answer({
+        claude: { installed: true, status: { loggedIn: false, authMethod: "none" } },
+        antigravity: { installed: true },
+        codex: { installed: true },
+        bonsai: { installed: false },
+        muse: { installed: true },
+        opencode: { installed: false },
+      });
+    }
+    if (url.pathname === "/api/providers/auth/action") {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      if (body.action === "claude_start") return answer({ ok: true });
+      if (body.action === "claude_status") return answer({ phase: "browser", url: null, message: "Claude Code opened your browser." });
+      if (body.action === "claude_cancel") return answer({ ok: true });
+      if (body.action === "claude_logout") return answer({ loggedIn: false });
+      if (body.action === "antigravity_start") {
+        (remote as any).agyPhase = "code";
+        return answer({ ok: true });
+      }
+      if (body.action === "antigravity_status") {
+        if ((remote as any).agyPhase === "complete") {
+          return answer({ phase: "complete", url: null, message: "Antigravity is connected." });
+        }
+        return answer({ phase: "code", url: "https://accounts.google.com/o/oauth2/auth?state=test&code_challenge=xyz", message: "Sign in with Google, then paste the code from your browser." });
+      }
+      if (body.action === "antigravity_submit") {
+        (remote as any).agyPhase = "complete";
+        return answer({ ok: true });
+      }
+      if (body.action === "antigravity_cancel") return answer({ ok: true });
+      return answer({ error: "Unknown action" }, 400);
+    }
+    if (url.pathname.endsWith("/close")) {
+      expect(request.headers()["x-muse-request"]).toBe("1");
+      if (!remote.control) return answer({ error: "View only" }, 403);
+      const id = url.pathname.split("/").at(-2);
+      remote.sessions = remote.sessions.filter((s) => s.id !== id);
+      return answer({ ok: true });
+    }
     if (url.pathname === "/api/sessions/new") {
       expect(request.headers()["x-muse-request"]).toBe("1");
       if (!remote.control) return answer({ error: "View only" }, 403);
@@ -856,4 +897,46 @@ test("phone project picker browses folders and starts a new conversation", async
   await dialog.getByRole("button", { name: "Start chat" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator(".phone-composer-note")).toContainText("MobileApp");
+});
+
+test("phone opens Providers & sign-in from an OAuth expiry notice and closes extra conversations", async ({ page }) => {
+  const remote = await boot(page, true, true, "claude", false);
+  remote.sessions.push({
+    queue: { items: [], paused: false, reason: null },
+    provider: "muse",
+    options: { model: "", reasoning: "" },
+    id: "session-two",
+    title: "Second chat",
+    workspace: "C:\\Projects\\VelumCode",
+    running: false,
+    status: "completed",
+    revision: 1,
+  });
+  remote.entries.push(
+    { seq: 4, event: { kind: "turn_start", prompt: "Ping Claude", remote: true } },
+    { seq: 5, event: { kind: "turn_end", status: "failed", reason: "Failed to authenticate: OAuth session expired. Open Providers to reconnect Claude on your desktop, then retry." } },
+  );
+  remote.sessions[0].status = "failed";
+  remote.sessions[0].revision = 5;
+  await page.evaluate(() => (window as any).remoteEvent());
+
+  const openAuthBtn = page.getByRole("button", { name: "Open Providers & sign-in" });
+  await expect(openAuthBtn).toBeVisible();
+  await openAuthBtn.click();
+
+  const dialog = page.getByRole("dialog", { name: "Providers & sign-in" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("Sign-in needed");
+  await dialog.getByRole("button", { name: "Sign in / switch Google account" }).click();
+  await expect(dialog.getByRole("link", { name: /Open Google Sign-In/i })).toBeVisible();
+  await dialog.getByLabel("Google authorization code").fill("4/example-auth-code_12345");
+  await dialog.getByRole("button", { name: "Verify" }).click();
+  await expect(dialog).toContainText("Antigravity is connected.");
+  await dialog.getByRole("button", { name: "Close providers" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.locator(".phone-session-select").click();
+  await expect(page.locator(".phone-session-item")).toHaveCount(2);
+  await page.getByRole("button", { name: "Close Second chat" }).click();
+  await expect(page.locator(".phone-session-item")).toHaveCount(1);
 });

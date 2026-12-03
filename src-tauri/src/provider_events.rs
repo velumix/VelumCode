@@ -794,7 +794,23 @@ impl Stream {
                 let reason = if status == "blocked" {
                     Some("Claude denied a tool under the current permissions. Review permissions in Terminal or enable Full auto if appropriate, then retry.".into())
                 } else if status == "failed" {
-                    error_text.or_else(|| (!resp_text.is_empty()).then(|| resp_text.clone()))
+                    error_text
+                        .or_else(|| (!resp_text.is_empty()).then(|| resp_text.clone()))
+                        .map(|raw| {
+                            let lower = raw.to_ascii_lowercase();
+                            let auth_expired = lower.contains("failed to authenticate")
+                                || lower.contains("oauth")
+                                || lower.contains("not logged in")
+                                || lower.contains("authentication_error")
+                                || lower.contains("session expired");
+                            if auth_expired && !lower.contains("providers") {
+                                format!(
+                                    "{raw} Open Providers to reconnect Claude on your desktop, then retry."
+                                )
+                            } else {
+                                raw
+                            }
+                        })
                 } else {
                     None
                 };
@@ -805,7 +821,8 @@ impl Stream {
                         turn: Some(turn),
                     });
                 }
-                events.push(end(status, Some(resp_text), reason));
+                let final_text = (status != "failed").then_some(resp_text);
+                events.push(end(status, final_text, reason));
                 events
             }
             _ => vec![],

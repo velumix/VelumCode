@@ -260,6 +260,10 @@ export default function App() {
       return [...tabs, next];
     });
   });return()=>{void registration.then(off=>off());};},[]);
+  const closeTabRef = useRef<(id: string) => void>(() => {});
+  useEffect(()=>{const registration=listen<{tab_id:string}>('remote-chat-close',({payload})=>{
+    if (payload?.tab_id) closeTabRef.current(payload.tab_id);
+  });return()=>{void registration.then(off=>off());};},[]);
   const handlesRef = useRef(new Map<string, TerminalHandles>());
   const pluginHandles = useRef(new Map<string, PluginChatHandle>());
   const handlePlugin = useCallback((id: string, handle: PluginChatHandle | null) => {
@@ -504,6 +508,7 @@ export default function App() {
       setActiveId(next[Math.min(idx, next.length - 1)].id);
     }
   }, []);
+  closeTabRef.current = closeTab;
 
   const cycleTab = useCallback(
     (dir: 1 | -1) => {

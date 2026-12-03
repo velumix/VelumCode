@@ -28,7 +28,9 @@ import { attachment, chatSnapshot, type Diagnostics } from '../context';
 import { ClientMeasurement } from '../turnMeasurement';
 const ContextPanel = lazy(() => import('../components/ContextPanel'));
 const NewChatModal = lazy(() => import('./NewChatModal'));
+const ProvidersAuthModal = lazy(() => import('./ProvidersAuthModal'));
 import type { ProjectsResponse } from './NewChatModal';
+import type { ProvidersAuthOverview } from './ProvidersAuthModal';
 
 interface Device { id: string; name: string; control: boolean }
 interface Pending { name: string; code: string; expires_at: number }
@@ -95,6 +97,7 @@ export default function RemoteApp() {
   const [boardSession,setBoardSession]=useState("");
   const [botsOpen,setBotsOpen]=useState<""|"dashboard"|"profiles">("");
   const [newChatOpen, setNewChatOpen] = useState(false);
+  const [providersOpen, setProvidersOpen] = useState(false);
   const [context, setContext] = useState<{id:string;snapshot:string}|null>(null);
   useEffect(() => { if (context && (!device || !sessions.some(s => s.id === context.id))) setContext(null); }, [context, device, sessions]);
   const [bots,setBots]=useState<BotProfile[]>([]);
@@ -192,7 +195,7 @@ export default function RemoteApp() {
   }
 
   const discardDrafts = () => { draftGeneration.current++; setDrafts({}); clearDrafts(); };
-  const forget = () => { setDevice(null); setSessions([]); setReplay(null); cache.current.clear(); setConnected(false); discardDrafts();setMemorySession("");setBoardSession("");setMemorySeed(undefined);setBotsOpen("");setNewChatOpen(false);setBots([]); saveClaim(""); setClaim(""); };
+  const forget = () => { setDevice(null); setSessions([]); setReplay(null); cache.current.clear(); setConnected(false); discardDrafts();setMemorySession("");setBoardSession("");setMemorySeed(undefined);setBotsOpen("");setNewChatOpen(false);setProvidersOpen(false);setBots([]); saveClaim(""); setClaim(""); };
   useEffect(() => {
     let disposed = false;
     const generation = draftGeneration.current;
@@ -383,6 +386,18 @@ export default function RemoteApp() {
     finally { setBusy(false); }
   };
 
+  const closeConversation = async (id: string) => {
+    if (busy || !connected || !device?.control) return;
+    setBusy(true); setError("");
+    try {
+      await api(`/sessions/${encodeURIComponent(id)}/close`, {});
+      cache.current.delete(id);
+      if (selected === id) { setReplay(null); }
+      await refreshRef.current();
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
   const stop = async () => {
     if (busy || !current?.running || !connected) return;
     setBusy(true); setError("");
@@ -420,6 +435,7 @@ export default function RemoteApp() {
     </header>
     <nav className="phone-tools" aria-label="Workspace tools"><button aria-label="Bot Dashboard" disabled={!current||!connected} onClick={()=>setBotsOpen("dashboard")}><Icon name="sparkles" size={17}/>Live</button><button disabled={!current||!connected} onClick={()=>setBotsOpen("profiles")}><Icon name="chat" size={17}/>Bots</button><button aria-label="Kanban" disabled={!current||!connected} onClick={()=>setBoardSession(selected)}><Icon name="board" size={17}/>Kanban</button><button aria-label="Memory" disabled={!current||!connected} onClick={()=>{setMemorySeed(undefined);setMemorySession(selected);}}><Icon name="memory" size={17}/>Memory</button>{current && <button type="button" className="phone-context" aria-label="Project context & diagnostics" title="Project context & diagnostics" disabled={!connected} onClick={e => setContext({id:current.id,snapshot:chatSnapshot(e.currentTarget.closest('.phone-app'),current.provider || 'muse',current.options || defaultOptions,current.running,'phone')})}><Icon name="settings" size={18}/><span>Context</span></button>}</nav>
     {installHelp && <section className="phone-settings" aria-label="Phone settings"><strong>{device.name}</strong><p>{computer || "Your desktop"}</p><p>{device.control ? (current?.yolo ? "View and control · YOLO mode on" : "View and control · standard agent permissions") : "View-only access"}</p>
+      <button type="button" onClick={() => { setInstallHelp(false); setProvidersOpen(true); }}>Providers &amp; sign-in</button>
       <button type="button" onClick={() => setAppearanceOpen(true)}>Appearance & preferences</button>
       {install ? <button onClick={() => void install.prompt().then(() => setInstall(null))}>Add to home screen</button> : <p>Use your browser menu → Add to Home screen or Install app.</p>}
       <button onClick={() => setSignout(true)}>Disconnect this phone</button>
@@ -430,7 +446,7 @@ export default function RemoteApp() {
     <button className="phone-session-select" aria-expanded={listOpen} aria-controls="phone-sessions" onClick={() => setListOpen((value) => !value)}>{current?.bot&&<BotAvatar bot={current.bot} size={30}/>}<span><span className="phone-eyebrow">{current?.bot?.name||'Conversation'}</span><strong>{current?.title || "Your conversations"}</strong></span><Icon name="down" size={18} /></button>
     {device.control && <button type="button" className="phone-new-chat-btn" aria-label="New conversation" title="Start a new conversation" disabled={!connected} onClick={() => { setListOpen(false); setNewChatOpen(true); }}><Icon name="plus" size={19} /></button>}
     </div>
-    {listOpen && <nav className="phone-sessions" id="phone-sessions" aria-label="Conversations">{sessions.map((session) => <button key={session.id} aria-current={session.id === selected ? "true" : undefined} onClick={() => { setSelected(session.id); setReplay(cache.current.get(session.id) || null); setListOpen(false); follow.current = true; setError(""); }}>{session.bot?<BotAvatar bot={session.bot} size={28}/>:<Icon name="chat" size={18}/>}<span><strong>{session.title}</strong><small>{session.bot?.name||providerNames[session.provider || "muse"]} · {session.workspace.split(/[\\/]/).filter(Boolean).pop()}</small></span><i className={session.running ? "working" : ""}>{session.running ? "Working" : session.status === "completed" ? "Done" : "Ready"}</i></button>)}</nav>}
+    {listOpen && <nav className="phone-sessions" id="phone-sessions" aria-label="Conversations">{sessions.map((session) => <div key={session.id} className="phone-session-item"><button aria-current={session.id === selected ? "true" : undefined} onClick={() => { setSelected(session.id); setReplay(cache.current.get(session.id) || null); setListOpen(false); follow.current = true; setError(""); }}>{session.bot?<BotAvatar bot={session.bot} size={28}/>:<Icon name="chat" size={18}/>}<span><strong>{session.title}</strong><small>{session.bot?.name||providerNames[session.provider || "muse"]} · {session.workspace.split(/[\\/]/).filter(Boolean).pop()}</small></span><i className={session.running ? "working" : ""}>{session.running ? "Working" : session.status === "completed" ? "Done" : "Ready"}</i></button>{device.control && sessions.length > 1 && <button type="button" className="phone-session-close" aria-label={`Close ${session.title}`} disabled={busy || !connected} onClick={() => void closeConversation(session.id)}><Icon name="close" size={14} /></button>}</div>)}</nav>}
     </div>
     {current && <details className="phone-assistant-controls" open={!settings.compactControls}><summary><span>{current.bot?.name || providerNames[current.provider || 'muse']}</span><span>Assistant settings<Icon name="down" size={13}/></span></summary><div className="phone-models"><ModelControls key={current.id} provider={current.provider || "muse"} options={current.options || defaultOptions} disabled={busy || !connected || current.running || !!current.queue?.items.length || !device.control} load={(provider, refresh) => api<ModelCatalog>(`/providers/${provider}/models?refresh=${refresh}`)} onChange={async (options) => {
       const id = current.id;
@@ -452,6 +468,7 @@ export default function RemoteApp() {
         }
         const block=row.block;
         return block.kind==='approval'?<PermissionRecord key={block.id} status={block.status || 'resolved'} tool={block.name} details={block.text}/>:block.kind==='tool'?<PhoneTool block={block} key={block.id}/>:block.kind==='notice'?<div className="phone-notice" key={`${selected}-${block.id}`}><span>{block.text}</span>
+          {device.control && connected && /oauth|authenticate|sign-in|not logged in/i.test(block.text) && <div className="phone-notice-actions"><button type="button" className="phone-action-btn" onClick={() => setProvidersOpen(true)}><Icon name="shield" size={14} /><span>Open Providers &amp; sign-in</span></button></div>}
           {block.recovery && recoveryNotice?.id === block.id && device.control && current && !current.running && replay?.session.id === selected && <RequestRecovery
             request={block.recovery} disabled={!connected || busy} maxLength={16000}
             queued={!!(current.queue || view.queue).items.length || (current.queue || view.queue).paused} paused={(current.queue || view.queue).paused}
@@ -558,6 +575,12 @@ export default function RemoteApp() {
         await refreshRef.current();
       }}
       onClose={() => setNewChatOpen(false)}
+    /></Suspense>}
+    {providersOpen && <Suspense fallback={null}><ProvidersAuthModal
+      canControl={!!device.control && connected}
+      loadOverview={() => api<ProvidersAuthOverview>('/providers/auth')}
+      runAction={(body) => api('/providers/auth/action', body)}
+      onClose={() => setProvidersOpen(false)}
     /></Suspense>}
   </main>;
 }
