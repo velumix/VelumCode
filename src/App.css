@@ -139,9 +139,10 @@ kbd { font: inherit; }
 .conversation-heading { flex: 1; min-width: 0; display: flex; align-items: center; }
 .section-label { display: block; font-size: calc(11px * var(--ui-scale)); color: var(--subtle); margin-bottom: 6px; }
 .conversation-heading h1 { margin: 0; font-size: calc(14.5px * var(--ui-scale)); font-weight: 600; letter-spacing: -.25px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mode-toggle { position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 1fr; height: var(--control-height); border: 1px solid var(--control-border); border-radius: 6px; padding: 2px; flex-shrink: 0; background: var(--control-bg); }
-.mode-toggle::before { content: ""; position: absolute; z-index: -1; left: 2px; top: 2px; bottom: 2px; width: calc((100% - 4px) / 2); border-radius: 4px; background: var(--raised); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+.mode-toggle { position: relative; isolation: isolate; display: grid; grid-template-columns: 1fr 1fr 1fr; height: var(--control-height); border: 1px solid var(--control-border); border-radius: 6px; padding: 2px; flex-shrink: 0; background: var(--control-bg); }
+.mode-toggle::before { content: ""; position: absolute; z-index: -1; left: 2px; top: 2px; bottom: 2px; width: calc((100% - 4px) / 3); border-radius: 4px; background: var(--raised); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1); }
 .mode-toggle[data-mode="terminal"]::before { transform: translateX(100%); }
+.mode-toggle[data-mode="shell"]::before { transform: translateX(200%); }
 .mode-toggle button { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 0 10px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font-size: calc(11.5px * var(--ui-scale)); font-weight: 500; cursor: pointer; transition: color 120ms; }
 .mode-toggle button:hover { color: var(--text); }
 .mode-toggle button.active { color: var(--text); font-weight: 600; }

@@ -384,6 +384,51 @@ pub(crate) fn build_command_with_args(muse_path: &Path, args: &[String]) -> Comm
     }
 }
 
+/// Resolve a user shell by preference. `auto` prefers PowerShell 7, then
+/// Windows PowerShell, then cmd. Returns (program, args, label). Interactive
+/// shells keep the user's profile: a real shell should feel like theirs.
+pub(crate) fn resolve_shell(shell: &str) -> (String, Vec<String>, String) {
+    let on_path = |name: &str| -> Option<String> {
+        std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+            .unwrap_or_default()
+            .iter()
+            .map(|d| d.join(name))
+            .find(|p| p.is_file())
+            .map(|p| p.display().to_string())
+    };
+    let pwsh = || on_path("pwsh.exe").or_else(|| on_path("pwsh"));
+    let powershell = || {
+        on_path("powershell.exe").unwrap_or_else(|| "powershell.exe".into())
+    };
+    match shell {
+        "pwsh" => match pwsh() {
+            Some(p) => (p, vec!["-NoLogo".into()], "PowerShell 7".into()),
+            None => {
+                let p = powershell();
+                (p, vec!["-NoLogo".into()], "Windows PowerShell (pwsh not found)".into())
+            }
+        },
+        "cmd" => (
+            on_path("cmd.exe").unwrap_or_else(|| "cmd.exe".into()),
+            vec![],
+            "Command Prompt".into(),
+        ),
+        "powershell" => {
+            let p = powershell();
+            (p, vec!["-NoLogo".into()], "Windows PowerShell".into())
+        }
+        _ => {
+            if let Some(p) = pwsh() {
+                (p, vec!["-NoLogo".into()], "PowerShell 7".into())
+            } else {
+                let p = powershell();
+                (p, vec!["-NoLogo".into()], "Windows PowerShell".into())
+            }
+        }
+    }
+}
+
 pub(crate) fn home_dir() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .or_else(|| std::env::var_os("HOME"))
@@ -587,6 +632,22 @@ pub fn pty_spawn(
     }
     let mut cmd = build_command_with_args(&muse_path, &args);
     cmd.cwd(&workspace);
+    let backend = muse_path.display().to_string();
+    let continuation = continuation.map(|saved| saved.lease);
+    spawn_session(app, &state, id.clone(), pair, cmd, continuation, &backend)?;
+    Ok(SpawnInfo { id, backend })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_session(
+    app: AppHandle,
+    state: &State<PtyState>,
+    id: String,
+    pair: portable_pty::PtyPair,
+    cmd: CommandBuilder,
+    continuation: Option<crate::runner::TerminalLease>,
+    program_label: &str,
+) -> Result<(), String> {
     let writer = pair
         .master
         .take_writer()
@@ -599,25 +660,60 @@ pub fn pty_spawn(
         .sessions
         .lock()
         .map_err(|_| "terminal state is unavailable".to_string())?;
-    let child =
-        Arc::new(Mutex::new(Some(pair.slave.spawn_command(cmd).map_err(
-            |e| format!("failed to launch `{}`: {e}", muse_path.display()),
-        )?)));
+    let child = Arc::new(Mutex::new(Some(pair.slave.spawn_command(cmd).map_err(
+        |e| format!("failed to launch `{program_label}`: {e}"),
+    )?)));
     sessions.insert(
         id.clone(),
         PtySession {
             master: pair.master,
             writer: Mutex::new(writer),
             child: Arc::clone(&child),
-            _continuation: continuation.map(|saved| saved.lease),
+            _continuation: continuation,
         },
     );
     drop(sessions);
-    spawn_reader(app, id.clone(), child, reader);
-    Ok(SpawnInfo {
-        id,
-        backend: muse_path.display().to_string(),
-    })
+    spawn_reader(app, id, child, reader);
+    Ok(())
+}
+
+/// Spawn a real user shell (not a provider CLI) inside a new PTY registered
+/// under `id`, replacing any session already registered under that id.
+/// Input is forwarded raw: no quoting, escaping, or string interpolation is
+/// applied to what the user types or pastes, so Windows paths and backslashes
+/// reach the shell exactly as entered.
+#[tauri::command]
+pub fn shell_spawn(
+    app: AppHandle,
+    state: State<PtyState>,
+    id: String,
+    cols: u16,
+    rows: u16,
+    workspace: Option<String>,
+    shell: Option<String>,
+) -> Result<SpawnInfo, String> {
+    kill_session(&state, &id);
+    let workspace = match workspace.as_deref().filter(|w| !w.trim().is_empty()) {
+        Some(w) => crate::runner::resolve_workspace(Some(w.to_string()))?,
+        None => home_dir(),
+    };
+    let (program, args, label) = resolve_shell(shell.as_deref().unwrap_or("auto"));
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize {
+            rows: rows.max(1),
+            cols: cols.max(1),
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .map_err(|e| format!("failed to open shell: {e}"))?;
+    let mut cmd = CommandBuilder::new(&program);
+    cmd.args(&args);
+    cmd.cwd(&workspace);
+    cmd.env("VELUM_SHELL", "1");
+    let backend = format!("{label} · {}", workspace.display());
+    spawn_session(app, &state, id.clone(), pair, cmd, None, &program)?;
+    Ok(SpawnInfo { id, backend })
 }
 
 /// Write keystrokes / pasted input to the session's PTY.
@@ -698,7 +794,23 @@ pub fn pty_close_continuation(state: State<PtyState>, tab_id: String) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{drain_valid_utf8, split_valid_utf8};
+    use super::{drain_valid_utf8, resolve_shell, split_valid_utf8};
+
+    #[test]
+    fn shell_resolution_prefers_requested_shell_and_loads_profile() {
+        let (program, args, label) = resolve_shell("cmd");
+        assert!(program.to_lowercase().ends_with("cmd.exe"), "{program}");
+        assert!(args.is_empty());
+        assert_eq!(label, "Command Prompt");
+        for choice in ["auto", "pwsh", "powershell"] {
+            let (program, args, label) = resolve_shell(choice);
+            assert!(!program.is_empty());
+            // Interactive user shells keep their profile (no -NoProfile) and
+            // get no Velum-injected command string.
+            assert_eq!(args, vec!["-NoLogo".to_string()], "{choice}");
+            assert!(!label.is_empty());
+        }
+    }
 
     #[test]
     fn invalid_bytes_do_not_delay_valid_tail_until_another_read() {

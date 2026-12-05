@@ -798,6 +798,18 @@ export async function boot(page: Page, delay = 0, configure = true, waitForStart
             );
             return { id: args.id, backend: "fixture muse" };
           }
+          if (cmd === "shell_spawn") {
+            api.sessions.set(args.id, "shell");
+            setTimeout(
+              () =>
+                api.emit("pty-data", {
+                  id: args.id,
+                  data: "hello shell\r\nC:\\QA>\r\n",
+                }),
+              30,
+            );
+            return { id: args.id, backend: "PowerShell 7 · C:\\QA" };
+          }
           if (cmd === "plugin:window|is_maximized") return false;
         },
       };

@@ -7,6 +7,7 @@ import TabBar, { conversationTitle } from "./components/TabBar";
 import Icon from "./components/Icon";
 import SearchBar from "./components/SearchBar";
 const TerminalView = lazy(() => import("./components/TerminalView"));
+const ShellView = lazy(() => import("./components/ShellView"));
 import type { PtyStatus, TerminalHandles } from "./components/TerminalView";
 import ChatView from "./components/ChatView";
 import DesktopInteractions from "./components/DesktopInteractions";
@@ -41,7 +42,7 @@ import { useUpdates, checkForUpdates, downloadUpdate, restartToUpdate } from "./
 import type { MemoryView } from "./memory";
 import { preferredProvider, preferredOptions, saveOptions, providerNames, type Provider, type RunOptions } from "./providers";
 
-type TabMode = "agent" | "terminal";
+type TabMode = "agent" | "terminal" | "shell";
 interface DesktopStatus { notifications_enabled: boolean; last_error: string | null }
 
 interface Tab {
@@ -55,9 +56,12 @@ interface Tab {
   mode: TabMode;
   agentStatus: AgentStatus;
   terminalStatus: PtyStatus;
+  shellStatus: PtyStatus;
   agentKey: number;
   terminalKey: number;
+  shellKey: number;
   terminalStarted: boolean;
+  shellStarted: boolean;
   terminalResume?: boolean;
   workspace?: string;
 }
@@ -73,16 +77,27 @@ function newProvider(): Provider {
   return provider === "last" ? preferredProvider() : provider;
 }
 function createTab(n: number, provider = newProvider()): Tab {
-  return { provider, options: preferredOptions(provider), skill_ids: [], id: newId(), title: `New conversation ${n}`, mode: "agent", agentStatus: { kind: "starting" }, terminalStatus: { kind: "starting" }, agentKey: 0, terminalKey: 0, terminalStarted: false };
+  return { provider, options: preferredOptions(provider), skill_ids: [], id: newId(), title: `New conversation ${n}`, mode: "agent", agentStatus: { kind: "starting" }, terminalStatus: { kind: "starting" }, shellStatus: { kind: "starting" }, agentKey: 0, terminalKey: 0, shellKey: 0, terminalStarted: false, shellStarted: false };
 }
 
 function tabStatus(tab: Tab): PtyStatus | AgentStatus {
-  return tab.mode === "agent" ? tab.agentStatus : tab.terminalStatus;
+  if (tab.mode === "agent") return tab.agentStatus;
+  if (tab.mode === "shell") return tab.shellStatus;
+  return tab.terminalStatus;
 }
 
 function statusText(tab: Tab): string {
   const status = tabStatus(tab);
   if (tab.mode === 'agent' && tab.agentStatus.kind !== 'running' && tab.agentStatus.queuePaused && tab.agentStatus.queued) return `Queue paused · ${tab.agentStatus.queued} pending`;
+  if (tab.mode === "shell") {
+    switch (status.kind) {
+      case "starting": return "Starting shell…";
+      case "running": return "backend" in status ? status.backend : "Shell running";
+      case "exited": return status.code === null ? "Shell exited" : `Shell exited (code ${status.code})`;
+      case "error": return status.message;
+      default: return "Shell";
+    }
+  }
   switch (status.kind) {
     case "starting":
       return `Starting ${providerNames[tab.provider]}…`;
@@ -374,6 +389,10 @@ export default function App() {
     }
   }, []);
 
+  const handleShellStatus = useCallback((sessionId: string, s: PtyStatus) => {
+    setTabs((prev) => prev.map((t) => (t.id === sessionId ? { ...t, shellStatus: s } : t)));
+  }, []);
+
   const handleHandles = useCallback((sessionId: string, h: TerminalHandles | null) => {
     if (h) handlesRef.current.set(sessionId, h);
     else handlesRef.current.delete(sessionId);
@@ -482,7 +501,7 @@ export default function App() {
   const setMode = useCallback((id: string, mode: TabMode) => {
     setTabs((prev) =>
       prev.map((t) =>
-        t.id === id && t.mode !== mode ? { ...t, mode, terminalStarted: t.terminalStarted || mode === "terminal" } : t,
+        t.id === id && t.mode !== mode ? { ...t, mode, terminalStarted: t.terminalStarted || mode === "terminal", shellStarted: t.shellStarted || mode === "shell" } : t,
       ),
     );
     closeSearch();
@@ -641,7 +660,9 @@ export default function App() {
     if (!id) return;
     setTabs((prev) => prev.map((t) => t.id !== id ? t : t.mode === "agent"
       ? { ...t, title: "New conversation", agentStatus: { kind: "starting" }, agentKey: t.agentKey + 1 }
-      : { ...t, terminalStatus: { kind: "starting" }, terminalKey: t.terminalKey + 1 }));
+      : t.mode === "shell"
+        ? { ...t, shellStatus: { kind: "starting" }, shellKey: t.shellKey + 1 }
+        : { ...t, terminalStatus: { kind: "starting" }, terminalKey: t.terminalKey + 1 }));
   }, []);
 
   const clearActive = useCallback(() => {
@@ -710,6 +731,15 @@ export default function App() {
       run: () => {
         const id = stateRef.current.activeId;
         if (id) setMode(id, "terminal");
+      },
+    },
+    {
+      id: "cmd-shell",
+      title: "Switch this tab to Shell mode (real PowerShell/cmd)",
+      icon: "terminal",
+      run: () => {
+        const id = stateRef.current.activeId;
+        if (id) setMode(id, "shell");
       },
     },
     { id: "cmd-restart", title: "Restart this tab's session", icon: "reset", run: restartActive },
@@ -880,6 +910,9 @@ export default function App() {
             <button type="button" className={activeTab.mode === "terminal" ? "active" : ""} aria-pressed={activeTab.mode === "terminal"} title={`Open a separate ${providerNames[activeTab.provider]} terminal conversation in this workspace`} onClick={() => setMode(activeTab.id, "terminal")}>
               <Icon name="terminal" size={17} />Terminal
             </button>
+            <button type="button" className={activeTab.mode === "shell" ? "active" : ""} aria-pressed={activeTab.mode === "shell"} title="Open a real shell (PowerShell/cmd) in this workspace" onClick={() => setMode(activeTab.id, "shell")}>
+              <Icon name="terminal" size={17} />Shell
+            </button>
           </div>
         )}
         {activeTab?.mode === "terminal" && <button type="button" className="status-btn" onClick={clearActive}>Clear</button>}
@@ -940,6 +973,15 @@ export default function App() {
               resumeConversation={t.terminalResume}
               onStatus={handleTerminalStatus}
               onHandles={handleHandles}
+            />
+            </Suspense>}
+            {t.shellStarted && <Suspense fallback={t.id === activeTab?.id && t.mode === "shell" ? <p>Loading shell…</p> : null}>
+            <ShellView
+              sessionId={t.id}
+              active={t.id === activeTab?.id && t.mode === "shell"}
+              sessionKey={t.shellKey}
+              workspace={t.workspace}
+              onStatus={handleShellStatus}
             />
             </Suspense>}
           </Fragment>

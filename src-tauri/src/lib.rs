@@ -146,6 +146,7 @@ pub fn run() {
             history::history_draft_save,
             history::history_desktop_load,
             pty::pty_spawn,
+            pty::shell_spawn,
             providers::provider_status,
             subq::subq_key_status,
             subq::subq_key_save,

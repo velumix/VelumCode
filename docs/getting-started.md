@@ -37,7 +37,8 @@ Type a prompt or type `/` for slash commands (`/review`, `/test`, `/swarm`, `/de
 | Click **Edit & Resend** on any prompt | Edit a previous prompt inline and resend it directly from history |
 | Click a file chip in markdown or activity | Opens Split Studio right on that file's Git diff |
 | Click **Skills / Tools / Swarm** | Adjusts per-turn instructions, host tool permissions, or delegation roster |
-| Toggle **Agent / Terminal** | Switches between the structured studio feed and a full interactive Windows ConPTY shell |
+| Toggle **Agent / Terminal** | Switches between the structured studio feed and a full interactive Windows ConPTY provider conversation |
+| Toggle **Shell** | Opens a real user shell in the workspace (Auto → PowerShell 7, Windows PowerShell, or cmd from the Shell bar). Your profile loads, and everything you type or paste — Windows paths, quotes, backslashes — is sent to the shell exactly as entered, with no quoting or escaping layer in between. Restart from the Shell bar or the toolbar to switch shells. |
 
 ## 4. Keep work running in the tray
 

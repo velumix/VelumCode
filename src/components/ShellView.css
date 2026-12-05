@@ -1,0 +1,54 @@
+.shell-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.shell-wrap.hidden {
+  display: none;
+}
+
+.shell-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border, #2a2a2a);
+  font-size: 12px;
+}
+
+.shell-bar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.shell-bar select,
+.shell-bar button {
+  font: inherit;
+}
+
+.shell-backend {
+  opacity: 0.75;
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-hint {
+  opacity: 0.6;
+  margin-left: auto;
+}
+
+.shell-host {
+  flex: 1;
+  min-height: 0;
+}
+
+.shell-host .xterm {
+  height: 100%;
+  padding: 6px 8px;
+}

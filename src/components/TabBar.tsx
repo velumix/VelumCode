@@ -9,7 +9,7 @@ export interface TabInfo {
   bot?: BotIdentity;
   provider: Provider;
   model: string;
-  mode: "agent" | "terminal";
+  mode: "agent" | "terminal" | "shell";
   id: string;
   title: string;
   status: PtyStatus | AgentStatus;
@@ -49,6 +49,7 @@ function sessionDetail(status: PtyStatus | AgentStatus): string {
 // bot or provider) plus the live state — running detail, queue depth, or the
 // settled state. Terminal tabs keep the provider name with terminal state.
 function pillDetail(t: TabInfo): string {
+  if (t.mode === "shell") return `Shell · ${sessionDetail(t.status).replace("Terminal", "Shell")}`;
   if (t.mode === "terminal" || "backend" in t.status) return `${providerNames[t.provider]} · ${sessionDetail(t.status)}`;
   const who = t.model || t.bot?.name || providerNames[t.provider];
   const s = t.status;

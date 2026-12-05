@@ -401,6 +401,25 @@ test("same-mode click and round-trip preserve conversation, draft, workspace and
   await expect(page.getByLabel("Workspace directory")).toHaveValue("C:\\QA");
 });
 
+test("shell mode spawns a real shell and forwards raw input", async ({ page }) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Shell", exact: true }).click();
+  await expect(page.locator(".shell-host")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).qa.calls.filter((c: any) => c.cmd === "shell_spawn").length)).toBe(1);
+  const spawn = await page.evaluate(() => (window as any).qa.calls.findLast((c: any) => c.cmd === "shell_spawn"));
+  expect(spawn.args.shell).toBe("auto");
+  await expect(page.locator(".shell-bar")).toContainText("PowerShell 7");
+  // Switching shells restarts with the selected program.
+  await page.getByLabel("Shell program").selectOption("cmd");
+  await page.getByRole("button", { name: "Restart shell" }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).qa.calls.filter((c: any) => c.cmd === "shell_spawn").length)).toBe(2);
+  const respawn = await page.evaluate(() => (window as any).qa.calls.findLast((c: any) => c.cmd === "shell_spawn"));
+  expect(respawn.args.shell).toBe("cmd");
+  // Provider terminal stays a separate mode.
+  await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(page.locator(".terminal-host:not(.hidden)")).toBeVisible();
+});
+
 test("invalid workspace preserves transcript and can be corrected with Apply", async ({ page }) => {
   await boot(page);
   await send(page);
