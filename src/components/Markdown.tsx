@@ -1,6 +1,5 @@
-import { isValidElement, memo, useCallback, useState, type MouseEvent, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { isValidElement, lazy, memo, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import type { Components } from "react-markdown";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { isTauri } from "@tauri-apps/api/core";
 import { copyText } from "./clip";
@@ -266,12 +265,48 @@ const components: Components = {
   blockquote: MdBlockquote,
 };
 
+// Candidate C: the markdown engine (~160 KB) is code-split and only loaded
+// when a message first nears the viewport. Offscreen messages in a long
+// transcript render as plain text placeholders instead of paying the full
+// parse + highlight cost up front; they upgrade in place when scrolled to.
+const LoadedMarkdown = lazy(() =>
+  Promise.all([import("react-markdown"), import("remark-gfm")]).then(([{ default: ReactMarkdown }, { default: remarkGfm }]) => ({
+    default: function LoadedMarkdown({ text }: { text: string }) {
+      return (
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+          {text}
+        </ReactMarkdown>
+      );
+    },
+  })),
+);
+
 function Markdown({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    if (visible) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") { setVisible(true); return; }
+    const io = new IntersectionObserver(
+      (entries) => { if (entries.some((e) => e.isIntersecting)) { setVisible(true); io.disconnect(); } },
+      { rootMargin: "800px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visible]);
+  if (!visible) {
+    return (
+      <div className="md" ref={ref}>
+        <pre className="stream-plain">{text}</pre>
+      </div>
+    );
+  }
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
-        {text}
-      </ReactMarkdown>
+      <Suspense fallback={<pre className="stream-plain">{text}</pre>}>
+        <LoadedMarkdown text={text} />
+      </Suspense>
     </div>
   );
 }

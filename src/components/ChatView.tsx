@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Markdown from "./Markdown";
@@ -26,7 +26,7 @@ import { mergeUsage, parseRateLimits, type RateLimits, type UsageSnapshot } from
 import { DiffLines, getDiffStats } from './diffViewer';
 import { ClientMeasurement, type HostMeasurement } from '../turnMeasurement';
 import { attachment, chatSnapshot, type AccessCheck, type Diagnostics } from '../context';
-import SessionDashboard from './SessionDashboard';
+const SessionDashboard = lazy(() => import('./SessionDashboard'));
 import { parseStatus } from './gitStatus';
 import SkillPicker from './SkillPicker';
 import ToolPicker from './ToolPicker';
@@ -482,7 +482,7 @@ function editDiff(name: string, input: Record<string, unknown>): string | null {
   return null;
 }
 
-function ReasoningBlock({ block }: { block: Extract<Block, { kind: "reasoning" }> }) {
+const ReasoningBlock = memo(function ReasoningBlock({ block }: { block: Extract<Block, { kind: "reasoning" }> }) {
   const [expanded, setExpanded] = useState(false);
   const text = block.text.trim();
   const seconds = block.durationMs == null ? null : Math.round(block.durationMs / 1000);
@@ -505,7 +505,7 @@ function ReasoningBlock({ block }: { block: Extract<Block, { kind: "reasoning" }
       {expanded && text && <div className="reasoning-body"><Markdown text={text} /></div>}
     </div>
   );
-}
+});
 
 const SWARM_TOOL_NAMES = new Set([
   "run_swarm",
@@ -631,7 +631,7 @@ function SwarmResultView({ cards }: { cards: ParsedSwarmCard[] }) {
   );
 }
 
-function ToolBlock({ block, onInspectFile }: { block: Extract<Block, { kind: "tool" }>; onInspectFile?: (path: string) => void }) {
+const ToolBlock = memo(function ToolBlock({ block, onInspectFile }: { block: Extract<Block, { kind: "tool" }>; onInspectFile?: (path: string) => void }) {
   const { settings } = usePreferences();
   const [override, setOverride] = useState<boolean | null>(null);
   const open = override ?? settings.toolOutput === "expanded";
@@ -710,7 +710,7 @@ function ToolBlock({ block, onInspectFile }: { block: Extract<Block, { kind: "to
       ) : null}
     </div>
   );
-}
+});
 
 export default function ChatView({ provider, options, initialWorkspace, sessionId, active, sessionKey, onStatus, onWorkspace, onTitle, onRemember, onPluginHandle, botId, taskId, skills, skillIds, onSkillsChange, onManageSkills, terminalOwnsConversation: terminalFromParent = false, onContinueInTerminal, onCloseContinuedTerminal }: ChatViewProps) {
   const [attachedTerminal, setAttachedTerminal] = useState(false);
@@ -1009,6 +1009,28 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
     [sessionId],
   );
 
+  // Grouping walks the whole transcript; memoize it so composer keystrokes,
+  // elapsed ticks and other chrome re-renders don't redo it every frame.
+  const groupedBlocks = useMemo(
+    () => groupActivity(blocks, settings.groupActivity, GROUPED_KINDS),
+    [blocks, settings.groupActivity],
+  );
+
+  // Candidate D: window the rendered transcript. Only the newest rows are
+  // mounted in the DOM; earlier rows mount on demand via the banner below.
+  const [showEarlier, setShowEarlier] = useState(false);
+  const expandAnchorRef = useRef<number | null>(null);
+  useEffect(() => { setShowEarlier(false); }, [sessionKey]);
+  useLayoutEffect(() => {
+    if (expandAnchorRef.current != null && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight - expandAnchorRef.current;
+      expandAnchorRef.current = null;
+    }
+  }, [showEarlier]);
+  const WINDOW_ROWS = 60;
+  const hiddenRows = !showEarlier && groupedBlocks.length > WINDOW_ROWS ? groupedBlocks.length - WINDOW_ROWS : 0;
+  const visibleRows = hiddenRows > 0 ? groupedBlocks.slice(hiddenRows) : groupedBlocks;
+
   const orbStatus: OrbStatus = useMemo(() => {
     if (statusKind === "starting" || initializing) return "starting";
     if (statusKind === "error") return "error";
@@ -1167,27 +1189,67 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
         ? blocks.map((b) => (b.kind === "reasoning" && b.open ? { ...b, open: false, durationMs: Math.max(0, Date.now() - b.startedAt) } : b))
         : blocks;
 
+    // Candidate B: streaming is coalesced per animation frame (~16ms) and
+    // the open block renders as plain text (see below), so no markdown
+    // re-parse happens until the block closes. Any non-delta event flushes
+    // the buffer first, so ordering is preserved.
+    const streamBuf = { assistant: "", reasoning: new Map<string, string>(), timer: 0 };
+    const flushStream = () => {
+      if (streamBuf.timer) {
+        window.cancelAnimationFrame(streamBuf.timer);
+        streamBuf.timer = 0;
+      }
+      const assistant = streamBuf.assistant;
+      const reasoning = [...streamBuf.reasoning.entries()];
+      streamBuf.assistant = "";
+      streamBuf.reasoning.clear();
+      if (!assistant && reasoning.length === 0) return;
+      setBlocks((current) => {
+        let next = current;
+        for (const [rid, text] of reasoning) {
+          const index = next.findIndex((b) => b.kind === "reasoning" && b.rid === rid);
+          if (index < 0) {
+            next = [...next, { id: ++idRef.current, kind: "reasoning" as const, rid, text, open: true as const, startedAt: Date.now() }];
+          } else {
+            const block = next[index];
+            if (block.kind !== "reasoning") continue;
+            const copy = next.slice();
+            copy[index] = { ...block, text: block.text + text };
+            next = copy;
+          }
+        }
+        if (assistant) {
+          const prev = closeReasoning(next);
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "assistant" && last.open) {
+            next = [...prev.slice(0, -1), { ...last, text: last.text + assistant }];
+          } else {
+            next = [...prev, { id: ++idRef.current, kind: "assistant" as const, text: assistant, open: true as const }];
+          }
+        }
+        return next;
+      });
+    };
+    const scheduleStreamFlush = () => {
+      if (!streamBuf.timer) streamBuf.timer = window.requestAnimationFrame(flushStream);
+    };
+
     const applyEvent = (envelope: AgentEventEnvelope) => {
       if (disposed || envelope.id !== nativeId) return;
       const e = envelope.event;
+      if (e.kind !== "assistant_delta" && e.kind !== "reasoning") flushStream();
       switch (e.kind) {
         case "reasoning": {
           const rid = asString(e.id) ?? "reasoning";
           const text = asString(e.text) ?? "";
+          if (!text) break;
           if (runningRef.current) {
             setProviderProgress(null);
             setActivity("Thinking…");
             setStatus({ kind: "running", detail: "Thinking…" });
           }
-          setBlocks((prev) => {
-            const index = prev.findIndex((b) => b.kind === "reasoning" && b.rid === rid);
-            if (index < 0) return [...prev, { id: ++idRef.current, kind: "reasoning", rid, text, open: true, startedAt: Date.now() }];
-            const block = prev[index];
-            if (!text || block.kind !== "reasoning") return prev;
-            const next = prev.slice();
-            next[index] = { ...block, text: block.text + text };
-            return next;
-          });
+          streamBuf.reasoning.set(rid, (streamBuf.reasoning.get(rid) ?? "") + text);
+          scheduleStreamFlush();
           break;
         }
         case "tool_input": {
@@ -1266,14 +1328,8 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             setStatus({ kind: 'running', detail: 'Responding…' });
           }
           assistantSeenRef.current = true;
-          setBlocks((current) => {
-            const prev = closeReasoning(current);
-            const last = prev[prev.length - 1];
-            if (last && last.kind === "assistant" && last.open) {
-              return [...prev.slice(0, -1), { ...last, text: last.text + text }];
-            }
-            return [...prev, { id: ++idRef.current, kind: "assistant", text, open: true }];
-          });
+          streamBuf.assistant += text;
+          scheduleStreamFlush();
           break;
         }
         case "turn_end": {
@@ -1524,7 +1580,9 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
     if (!running) return;
     setElapsed(0);
     const t0 = turnStartRef.current || performance.now();
-    const t = window.setInterval(() => setElapsed(Math.max(0, Math.round(performance.now() - t0))), 500);
+    // 1s cadence: the indicator and usage strip display whole seconds, and
+    // every tick re-renders the transcript tree, so 500ms bought nothing.
+    const t = window.setInterval(() => setElapsed(Math.max(0, Math.round(performance.now() - t0))), 1000);
     return () => window.clearInterval(t);
   }, [running, turnEpoch]);
 
@@ -1698,6 +1756,44 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
   const toolBlocks = useMemo(() => blocks.filter((b): b is Extract<Block, { kind: "tool" }> => b.kind === "tool"), [blocks]);
   const runningToolCount = useMemo(() => toolBlocks.filter((b) => statusTone(b.status) === "busy").length, [toolBlocks]);
   const lastAssistant = lastMatch(blocks,b=>b.kind==='assistant');
+  // Single O(n) pass for per-assistant render metadata. Previously each
+  // assistant block rescanned the whole transcript on every render
+  // (O(n^2) per streaming flush on long transcripts).
+  const assistantMeta = useMemo(() => {
+    const meta = new Map<number, { retryPrompt: string; isTurnContinuation: boolean; isLastInTurn: boolean; isCurrentTurn: boolean; touched: string[] }>();
+    const assistants = blocks.filter((b): b is Extract<Block, { kind: "assistant" }> => b.kind === "assistant");
+    let lastUserPrompt = "";
+    let assistantSinceUser = false;
+    for (const b of blocks) {
+      if (b.kind === "user") { lastUserPrompt = parseAttachedImage(b.text).cleanText.trim(); assistantSinceUser = false; }
+      else if (b.kind === "assistant") {
+        meta.set(b.id, { retryPrompt: lastUserPrompt, isTurnContinuation: assistantSinceUser, isLastInTurn: true, isCurrentTurn: true, touched: [] });
+        assistantSinceUser = true;
+      }
+    }
+    let userAfter = false;
+    let assistantAfter = false;
+    for (let idx = blocks.length - 1; idx >= 0; idx--) {
+      const b = blocks[idx];
+      if (b?.kind === "user") { userAfter = true; assistantAfter = false; }
+      else if (b?.kind === "assistant") {
+        const m = meta.get(b.id);
+        if (m) { m.isCurrentTurn = !userAfter; m.isLastInTurn = !assistantAfter; }
+        assistantAfter = true;
+      }
+    }
+    // Touched files are only shown on the closed, last-in-turn response.
+    const latest = assistants[assistants.length - 1];
+    if (latest && !latest.open) {
+      const m = meta.get(latest.id);
+      if (m && m.isLastInTurn) m.touched = turnTouchedFiles(blocks, latest.id);
+    }
+    for (const b of assistants) {
+      const m = meta.get(b.id);
+      if (m && !b.open && m.isLastInTurn && b.id !== latest?.id) m.touched = turnTouchedFiles(blocks, b.id);
+    }
+    return meta;
+  }, [blocks]);
   const recoveryNotice = latestRecovery(blocks);
   const workspaceEditorOpen = workspaceOpen || !settings.compactControls || draft !== effective || !!workspaceError;
   const rememberLesson = async (lesson: string) => {
@@ -2008,7 +2104,21 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
                 )}
               </div>
             )}
-            {groupActivity(blocks, settings.groupActivity, GROUPED_KINDS).map((row) => {
+            {hiddenRows > 0 && (
+              <button
+                type="button"
+                className="workspace-btn secondary"
+                style={{ alignSelf: "center", margin: "8px auto" }}
+                onClick={() => {
+                  const el = scrollRef.current;
+                  if (el) expandAnchorRef.current = el.scrollHeight - el.scrollTop;
+                  setShowEarlier(true);
+                }}
+              >
+                Show {hiddenRows} earlier messages
+              </button>
+            )}
+            {visibleRows.map((row) => {
               if (row.kind === 'activity_group') {
                 const tools = row.items.filter((item): item is Extract<Block,{kind:'tool'}> => item.kind === 'tool');
                 if (!tools.length) {
@@ -2197,33 +2307,13 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
                   );
                 }
                 case "assistant": {
-                  const touched = turnTouchedFiles(blocks, b.id);
+                  const meta = assistantMeta.get(b.id);
+                  const touched = meta?.touched ?? [];
                   const isLatestAssistant = lastAssistant?.id === b.id;
-                  const blockIndex = blocks.findIndex((x) => x.id === b.id);
-                  let retryPrompt = "";
-                  let isTurnContinuation = false;
-                  for (let idx = blockIndex - 1; idx >= 0; idx--) {
-                    const prev = blocks[idx];
-                    if (prev?.kind === "user") {
-                      retryPrompt = parseAttachedImage(prev.text).cleanText.trim();
-                      break;
-                    }
-                    if (prev?.kind === "assistant") {
-                      isTurnContinuation = true;
-                    }
-                  }
-                  let isLastInTurn = true;
-                  let isCurrentTurn = true;
-                  for (let idx = blockIndex + 1; idx < blocks.length; idx++) {
-                    const next = blocks[idx];
-                    if (next?.kind === "user") {
-                      isCurrentTurn = false;
-                      break;
-                    }
-                    if (next?.kind === "assistant") {
-                      isLastInTurn = false;
-                    }
-                  }
+                  const retryPrompt = meta?.retryPrompt ?? "";
+                  const isTurnContinuation = meta?.isTurnContinuation ?? false;
+                  const isLastInTurn = meta?.isLastInTurn ?? true;
+                  const isCurrentTurn = meta?.isCurrentTurn ?? true;
                   const showResponseActions =
                     !b.open && isLastInTurn && !(running && isCurrentTurn);
                   return (
@@ -2252,7 +2342,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
                           <button type="button" className="msg-action-btn" title="Remember this answer" aria-label="Remember this answer" onClick={()=>onRemember(b.text)}><Icon name="memory" size={15}/></button>
                         </div>
                       )}
-                      <Markdown text={b.text} />
+                      {b.open ? <div className="md"><pre className="stream-plain">{b.text}</pre></div> : <Markdown text={b.text} />}
                       {showResponseActions && (
                         <div className={`response-actions${isLatestAssistant ? ' latest-response' : ''}`}>
                           <button type="button" onClick={()=>setCorrection({id:b.id,answer:b.text})}>
@@ -2666,6 +2756,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
 
       {active && chatMode !== "stream" && (
         <div className="chat-dashboard-column">
+          <Suspense fallback={null}>
           <SessionDashboard
             workspace={effective}
             bot={bot}
@@ -2692,6 +2783,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
               composerRef.current?.focus();
             }}
           />
+          </Suspense>
         </div>
       )}
     </div>

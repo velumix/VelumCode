@@ -204,6 +204,10 @@ kbd { font: inherit; }
 .starter-arrow { position: absolute; right: 14px; top: 20px; color: var(--muted); }
 .starter-btn:disabled { opacity: .65; }
 .msg { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px 16px; overflow-wrap: anywhere; animation: content-arrive 220ms var(--ease-out) both; }
+.stream-plain { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+/* Long transcripts: let the browser skip layout/paint for offscreen
+   messages entirely instead of compositing the whole history every frame. */
+.chat-scroll .msg, .chat-scroll .tool-block, .chat-scroll .reasoning-block { content-visibility: auto; contain-intrinsic-size: auto 120px; }
 .msg.user { background: var(--panel); }
 .message-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .message-avatar { flex: 0 0 28px; width: 28px; height: 28px; display: grid; place-items: center; }

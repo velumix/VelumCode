@@ -10,7 +10,7 @@ export const defaults: Readonly<Preferences> = {
   customSurface: "",
   glass: true,
   opacity: 84,
-  blur: 22,
+  blur: 14,
   saturation: 130,
   glow: 55,
   grain: 3,

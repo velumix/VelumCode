@@ -8,11 +8,29 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(() => ({
   plugins: [react()],
   build: {
-    rollupOptions: { input: { desktop: "index.html", remote: "remote.html" } },
+    target: "es2022",
+    reportCompressedSize: false,
+    chunkSizeWarningLimit: 600,
+    rollupOptions: {
+      input: { desktop: "index.html", remote: "remote.html" },
+      output: {
+        manualChunks(id: string) {
+          if (!id.includes("node_modules")) return undefined;
+          const nid = id.replace(/\\/g, "/");
+          if (nid.includes("/react/") || nid.includes("/react-dom/") || nid.includes("/scheduler/")) return "react";
+          if (nid.includes("/@xterm/")) return "xterm";
+          // react-markdown & friends are only reachable via dynamic import:
+          // leave them unpinned so the bundler emits a lazy chunk that is
+          // not preloaded at startup (pinning them merged them into the
+          // static vendor chunk in testing).
+          if (/react-markdown|remark|micromark|mdast|hast|unist|devlop|property-information|space-separated|comma-separated|vfile|bail|decode-named|character-entities|ccount|escape-string|html-void|zwitch|longest-streak|markdown-table|trim-lines|trough|unified|is-plain-obj|extend/.test(nid)) return undefined;
+          return "vendor";
+        },
+      },
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
-  //
   // 1. prevent Vite from obscuring rust errors
   clearScreen: false,
   // 2. tauri expects a fixed port, fail if that port is not available

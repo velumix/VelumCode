@@ -281,7 +281,11 @@ export default function BotEnergyOrb({
       lastTime = now;
 
       const { status: mode } = stateRef.current;
-      if (mode === "disabled") {
+      if (mode === "disabled" || mode === "idle" || mode === "done" || mode === "error") {
+        // At rest the orb is a static frame. Animating idle avatars forever
+        // (one rAF loop per bot, forever) was a steady CPU/GPU burn in the
+        // sidebar and bot lists; working/thinking/starting still animate,
+        // and status changes restart the loop via maybeStart.
         draw(phaseAcc, pulseAcc);
         stop();
         return;
@@ -289,8 +293,8 @@ export default function BotEnergyOrb({
 
       const isWorking = mode === "working";
       const isThinking = mode === "thinking";
-      const speed = isWorking ? 2.6 : isThinking ? 1.6 : mode === "starting" ? 2.0 : 0.85;
-      const pulseSpeed = isWorking ? 3.6 : isThinking ? 2.2 : mode === "error" ? 3.8 : 1.1;
+      const speed = isWorking ? 2.6 : isThinking ? 1.6 : 2.0;
+      const pulseSpeed = isWorking ? 3.6 : isThinking ? 2.2 : 1.1;
 
       phaseAcc += dt * speed;
       pulseAcc += dt * pulseSpeed;
