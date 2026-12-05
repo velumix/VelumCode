@@ -22,6 +22,7 @@ const CAPS: Record<Provider, string> = {
   opencode: "Free models run on a rolling limit (HTTP 429 + retry hint in turn errors). Go is $10/mo and Go Plus $40/mo with per-model dollar caps (5-hour 20%, weekly 50%). Usage so far is below.",
   mimo: "Xiaomi MiMo API balance via `mimo providers login` (Flash $0.14 in / $0.28 out, Pro $0.435 in / $0.87 out per 1M tokens, 1M-token context). Errors such as an invalid key surface as failed turns.",
   subq: "Pay-as-you-go API balance (Savant: $0.10 in / $0.50 out per 1M tokens, 4M-token context). No plan windows; a low balance surfaces as an HTTP 402 turn error.",
+  sillytavern: "Bounded by the backend connection configured in your local SillyTavern server; Velum adds no cap. A stopped server or rejected login surfaces as a failed turn.",
 };
 
 function storedLimits(provider: Provider): RateLimits | null {
@@ -65,7 +66,7 @@ export default function ProviderLimits({ onClose }: { onClose: () => void }) {
   }, []);
 
   const installed = new Map(status.map(entry => [entry.id, entry.installed]));
-  const order: Provider[] = ["muse", "codex", "claude", "antigravity", "bonsai", "opencode", "subq", "mimo"];
+  const order: Provider[] = ["muse", "codex", "claude", "antigravity", "bonsai", "opencode", "subq", "mimo", "sillytavern"];
 
   return <div className="limits-overlay" onClick={onClose}>
     <div className="limits-dialog" role="dialog" aria-label="Provider limits" onClick={(event) => event.stopPropagation()}>

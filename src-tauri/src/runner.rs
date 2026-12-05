@@ -1365,6 +1365,7 @@ fn spawn_reader(
                     Provider::OpenCode => "OpenCode step accounting for this turn",
                     Provider::SubQ => "SubQ step accounting for this turn",
                     Provider::MiMo => "MiMo Code step accounting for this turn",
+                    Provider::SillyTavern => "SillyTavern step accounting for this turn",
                 }
             }.into();
         }

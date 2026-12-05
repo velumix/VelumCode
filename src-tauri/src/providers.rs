@@ -17,6 +17,7 @@ pub enum Provider {
     OpenCode,
     SubQ,
     MiMo,
+    SillyTavern,
 }
 
 impl Provider {
@@ -30,6 +31,7 @@ impl Provider {
             Self::OpenCode => "opencode",
             Self::SubQ => "subq",
             Self::MiMo => "mimo",
+            Self::SillyTavern => "sillytavern",
         }
     }
     pub fn label(self) -> &'static str {
@@ -42,6 +44,7 @@ impl Provider {
             Self::OpenCode => "OpenCode",
             Self::SubQ => "SubQ",
             Self::MiMo => "MiMo Code",
+            Self::SillyTavern => "SillyTavern",
         }
     }
     pub fn resolve(self) -> Option<PathBuf> {
@@ -99,6 +102,9 @@ impl Provider {
         if self == Self::MiMo {
             return "MiMo Code CLI was not found. Install `mimo` (https://mimo.xiaomi.com), then refresh.".into();
         }
+        if self == Self::SillyTavern {
+            return "SillyTavern bridge was not found. Run scripts/install-sillytavern.ps1 from the Velum Code repo, start SillyTavern, then refresh.".into();
+        }
         format!("{} CLI was not found. Install `{}` and sign in using the Terminal view, then try again.", self.label(), self.command())
     }
     pub fn input(self, prompt: &str) -> String {
@@ -132,6 +138,7 @@ pub fn provider_status() -> Vec<Info> {
         Provider::OpenCode,
         Provider::SubQ,
         Provider::MiMo,
+        Provider::SillyTavern,
     ]
     .into_iter()
     .map(|id| Info {
@@ -148,6 +155,7 @@ pub fn provider_status() -> Vec<Info> {
             Provider::OpenCode => "https://opencode.ai/docs",
             Provider::SubQ => "https://console.subq.ai/api-keys",
             Provider::MiMo => "https://platform.xiaomimimo.com",
+            Provider::SillyTavern => "https://docs.sillytavern.app/",
         },
     })
     .collect()
@@ -309,6 +317,21 @@ pub fn exec_command(
             }
             if let Some(file) = crate::subq::key_file() {
                 cmd.env("VELUM_SUBQ_KEY_FILE", file);
+            }
+            cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
+        }
+        Provider::SillyTavern => {
+            // The bridge (`sillytavern run --format json`, prompt on stdin)
+            // drives a running SillyTavern server's configured Chat
+            // Completion connection and emits OpenCode-shaped events. It has
+            // no tools of its own, so YOLO changes nothing. ST URL/source/
+            // model overrides ride the inherited SILLYTAVERN_* environment.
+            cmd.args(["run", "--format", "json"]);
+            if !options.model.is_empty() {
+                cmd.arg("--model").arg(&options.model);
+            }
+            if !session.is_empty() {
+                cmd.arg("--session").arg(session);
             }
             cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
         }
@@ -626,6 +649,43 @@ mod tests {
         assert!(args
             .iter()
             .all(|a| !a.to_ascii_lowercase().contains("api_key")));
+        std::fs::remove_file(prompt).unwrap();
+    }
+    #[test]
+    fn sillytavern_builds_run_json_with_model_and_session() {
+        let prompt =
+            std::env::temp_dir().join(format!("velum-st-argv-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&prompt, "probe").unwrap();
+        let workspace = std::env::temp_dir();
+        let opts = crate::provider_models::RunOptions {
+            model: "current".into(),
+            reasoning: String::new(),
+        };
+        let cmd = exec_command(
+            Provider::SillyTavern,
+            Path::new("sillytavern.ps1"),
+            "ses_stfixture",
+            &workspace,
+            &prompt,
+            true,
+            &opts,
+        )
+        .unwrap();
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let run_at = args.iter().position(|a| a == "run").expect("run expected");
+        assert_eq!(args[run_at + 1], "--format");
+        assert_eq!(args[run_at + 2], "json");
+        let model_at = args.iter().position(|a| a == "--model").expect("--model");
+        assert_eq!(args[model_at + 1], "current");
+        let ses_at = args
+            .iter()
+            .position(|a| a == "--session")
+            .expect("--session");
+        assert_eq!(args[ses_at + 1], "ses_stfixture");
+        assert!(!args.contains(&"--auto".into()));
         std::fs::remove_file(prompt).unwrap();
     }
 }

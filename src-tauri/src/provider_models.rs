@@ -45,8 +45,8 @@ impl RunOptions {
                     && !["low", "high", "max"].contains(&self.reasoning.as_str()))
                 || (provider == Provider::Bonsai
                     && !["none", "low", "medium", "xhigh"].contains(&self.reasoning.as_str()))
-                // OpenCode and MiMo select depth by model, not by effort flag.
-                || matches!(provider, Provider::OpenCode | Provider::MiMo))
+                // OpenCode, MiMo and SillyTavern select depth by model/backend, not by effort flag.
+                || matches!(provider, Provider::OpenCode | Provider::MiMo | Provider::SillyTavern))
         {
             return Err("This provider does not support that reasoning level.".into());
         }
@@ -78,8 +78,8 @@ impl RunOptions {
                 Provider::Antigravity | Provider::Claude | Provider::Bonsai => {
                     ["--effort".into(), self.reasoning.clone()].to_vec()
                 }
-                // Unreachable: validate() rejects OpenCode/MiMo reasoning.
-                Provider::OpenCode | Provider::MiMo => vec![],
+                // Unreachable: validate() rejects OpenCode/MiMo/SillyTavern reasoning.
+                Provider::OpenCode | Provider::MiMo | Provider::SillyTavern => vec![],
                 Provider::SubQ => ["--effort".into(), self.reasoning.clone()].to_vec(),
             });
         }
@@ -734,9 +734,76 @@ fn discover_subq() -> Result<Catalog, String> {
     })
 }
 
+/// SillyTavern's catalog comes from the bridge's `models` (the connection ST
+/// is configured to use, plus the `current` alias). The ST server must be
+/// running for turns, but catalog discovery only needs the bridge.
+fn discover_sillytavern() -> Result<Catalog, String> {
+    let mut cmd = command(Provider::SillyTavern)?;
+    cmd.arg("models").stdin(Stdio::null());
+    let mut process = Process(
+        crate::child_process::Child::spawn(&mut cmd)
+            .map_err(|_| "Could not launch the SillyTavern bridge for model discovery.".to_string())?,
+    );
+    let mut out = process
+        .0
+        .stdout
+        .take()
+        .ok_or("SillyTavern model output unavailable.")?
+        .take(256 * 1024);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut data = String::new();
+        let _ = out.read_to_string(&mut data);
+        let _ = tx.send(data);
+    });
+    let output = rx
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "SillyTavern model discovery timed out.".to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        if process
+            .0
+            .try_wait()
+            .map_err(|_| "SillyTavern model discovery stopped.".to_string())?
+            .is_some()
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("SillyTavern took too long to list models. Refresh to try again.".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut models = parse_opencode_models(Provider::SillyTavern, &output);
+    if models.is_empty() {
+        models.push(Model {
+            id: "current".into(),
+            label: "SillyTavern current connection".into(),
+            description: "Uses the Chat Completion connection configured in SillyTavern".into(),
+            efforts: vec![],
+            default_effort: String::new(),
+            is_default: true,
+        });
+    }
+    for model in &mut models {
+        model.efforts = vec![];
+        model.default_effort = String::new();
+    }
+    Ok(Catalog {
+        defaults: resolve_defaults(&models, RunOptions::default()),
+        notice: Some(
+            "Uses your running SillyTavern server (default http://127.0.0.1:8000) and the Chat Completion connection configured there. Chat only; no tools.".into(),
+        ),
+        models,
+    })
+}
+
 fn discover(provider: Provider) -> Result<Catalog, String> {
     if provider == Provider::SubQ {
         return discover_subq();
+    }
+    if provider == Provider::SillyTavern {
+        return discover_sillytavern();
     }
     if matches!(provider, Provider::OpenCode | Provider::MiMo) {
         return discover_opencode(provider);

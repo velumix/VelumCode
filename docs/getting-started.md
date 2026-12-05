@@ -15,6 +15,7 @@ Install and sign in to at least one supported CLI (or set up **Bonsai 2** locall
 - **Codex (`codex`)**: install OpenAI Codex CLI and sign in with ChatGPT or API credentials.
 - **Google Antigravity (`agy`)**: install Antigravity CLI, choose **Antigravity**, and complete the dedicated sign-in screen.
 - **Muse (`muse`)**: uses your installed Muse CLI session.
+- **SillyTavern (`sillytavern`)**: chat through a locally running [SillyTavern](sillytavern.md) server's configured Chat Completion backend, via Velum's bridge (`scripts\install-sillytavern.ps1`).
 
 Velum checks CLI health and prefills model/reasoning catalogs automatically, showing `CLI ready` (version and model count) in **Assistant settings**. Non-responsive probes are cleanly cleaned up after 30 seconds. Review [legal status](../LEGAL.md) and the [privacy notice draft](../PRIVACY.md) before sending sensitive code to cloud CLIs.
 
