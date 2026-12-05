@@ -170,8 +170,8 @@
   }
 }
 .kanban-panel {
-  width: min(1240px, 100%);
-  height: min(800px, 100%);
+  width: min(1480px, 100%);
+  height: min(920px, 100%);
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius, 14px);
@@ -242,6 +242,43 @@
   display: flex;
   gap: 8px;
 }
+.kanban-panel .kanban-icon-btn {
+  width: 34px;
+  padding: 6px;
+}
+.kanban-counts {
+  white-space: nowrap;
+}
+.kanban-new-btn {
+  white-space: nowrap;
+}
+.kanban-tools-main select {
+  max-width: 150px;
+}
+.kanban-column.drop-target {
+  border-color: var(--accent);
+  background: var(--accent-dim, var(--bg));
+}
+.kanban-card.drop-before {
+  box-shadow: 0 -3px 0 var(--accent);
+}
+.kanban-quickadd {
+  display: flex;
+  gap: 6px;
+  padding: 8px 9px 10px;
+  border-top: 1px solid var(--border);
+  background: transparent;
+}
+.kanban-quickadd input {
+  flex: 1;
+  min-width: 0;
+  background: var(--panel);
+}
+.kanban-quickadd button {
+  width: 32px;
+  flex: none;
+  padding: 4px;
+}
 .kanban-tools {
   display: flex;
   justify-content: space-between;
@@ -290,8 +327,8 @@
   overflow: auto;
 }
 .kanban-column {
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius, 12px);
   display: flex;
   flex-direction: column;
@@ -305,7 +342,14 @@
   gap: 8px;
   padding: 12px 12px 10px;
   border-bottom: 1px solid var(--border);
-  background: var(--raised);
+  background: transparent;
+}
+.kanban-column.review .kanban-column-heading {
+  background: var(--warning-bg, #3a3223);
+  border-bottom-color: var(--warning-border, var(--border));
+}
+.kanban-column.review .kanban-column-heading h3 {
+  color: var(--warning, #e5b567);
 }
 .kanban-column-heading h3 {
   display: flex;
@@ -364,19 +408,16 @@
 .kanban-card {
   background: var(--raised);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 12px 13px;
-  margin-bottom: 9px;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+  border-radius: 8px;
+  padding: 10px 11px;
+  margin-bottom: 8px;
+  cursor: pointer;
   transition:
     border-color 0.15s,
-    box-shadow 0.15s,
-    transform 0.15s;
+    box-shadow 0.15s;
 }
 .kanban-card:hover {
   border-color: var(--accent-border);
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.22);
-  transform: translateY(-1px);
 }
 .kanban-card.dragging {
   opacity: 0.4;
@@ -387,19 +428,20 @@
   text-align: left;
   background: none;
   border: 0;
-  padding: 8px 0 4px;
-  font-size: calc(14px * var(--ui-scale));
-  line-height: 1.5;
-  font-weight: 550;
+  padding: 7px 0 3px;
+  font-size: calc(14.5px * var(--ui-scale));
+  line-height: 1.4;
+  font-weight: 620;
+  letter-spacing: -0.1px;
   overflow-wrap: anywhere;
 }
 .kanban-card p {
   color: var(--muted);
   font-size: calc(12px * var(--ui-scale));
-  line-height: 1.6;
-  margin: 4px 0 12px;
+  line-height: 1.55;
+  margin: 4px 0 8px;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   white-space: pre-wrap;
@@ -408,14 +450,48 @@
 .kanban-priority {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   color: var(--muted);
-  font-size: calc(10px * var(--ui-scale));
-  text-transform: uppercase;
-  letter-spacing: 0.6px;
+  font-size: calc(11px * var(--ui-scale));
+  font-weight: 600;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 2px 8px;
+  padding: 2px 8px 2px 7px;
+}
+.kanban-priority::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.kanban-triage {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: auto;
+  margin: 0 24px 12px;
+  padding: 9px 13px;
+  text-align: left;
+  background: var(--warning-bg, #3a3223);
+  border: 1px solid var(--warning-border, var(--border));
+  border-radius: 8px;
+  color: var(--text);
+  font-size: calc(12.5px * var(--ui-scale));
+}
+.kanban-triage strong {
+  color: var(--warning, #e5b567);
+  font-weight: 650;
+}
+.kanban-triage-go {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  white-space: nowrap;
 }
 .kanban-priority.high {
   color: var(--warning);
@@ -431,37 +507,46 @@
 }
 .kanban-card-actions {
   display: flex;
-  gap: 6px;
-  margin-top: 10px;
+  gap: 5px;
+  margin-top: 8px;
+  opacity: 0.72;
+}
+.kanban-card:hover .kanban-card-actions,
+.kanban-card:focus-within .kanban-card-actions {
+  opacity: 1;
 }
 .kanban-card-actions select {
   flex: 1;
   min-width: 0;
   font-size: calc(11px * var(--ui-scale));
+  min-height: 28px;
+  padding: 3px 7px;
 }
 .kanban-card-actions button {
-  width: 30px;
-  padding: 4px;
+  width: 28px;
+  min-height: 28px;
+  padding: 3px;
 }
 .kanban-panel .kanban-work {
   width: 100%;
-  border: 0;
-  background: transparent;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-dim, transparent);
   color: var(--accent);
-  justify-content: space-between;
+  justify-content: center;
   font-size: calc(12px * var(--ui-scale));
-  padding: 9px 0 0;
-  min-height: 29px;
+  padding: 5px 8px;
+  min-height: 30px;
+  margin-top: 7px;
 }
 .kanban-empty {
   color: var(--muted);
   font-size: calc(12px * var(--ui-scale));
   text-align: center;
-  padding: 28px 12px;
-  line-height: 1.7;
+  padding: 18px 12px;
+  line-height: 1.6;
   border: 1px dashed var(--border);
   background: transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   margin-top: 4px;
 }
 .kanban-footer {
@@ -472,15 +557,21 @@
   background: var(--raised);
 }
 .kanban-editor {
-  max-width: 720px;
+  max-width: 640px;
   width: 100%;
   align-self: center;
-  padding: 24px;
+  padding: 20px 24px 24px;
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 9px;
   box-sizing: border-box;
+}
+.kanban-dependencies > input[type="search"] {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 4px 0 6px;
+  background: var(--panel);
 }
 .kanban-editor textarea {
   resize: vertical;

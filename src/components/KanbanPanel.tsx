@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { openUrl } from "@tauri-apps/plugin-opener";
 import {
   columns,
   type Board,
@@ -44,6 +43,10 @@ export default function KanbanPanel({
   const [editor, setEditor] = useState<Card | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [search, setSearch] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState<"" | Card["priority"]>("");
+  const [quick, setQuick] = useState<Partial<Record<Column, string>>>({});
+  const [dropTarget, setDropTarget] = useState("");
+  const [prereqSearch, setPrereqSearch] = useState("");
   const [dragging, setDragging] = useState("");
   const [view, setView] = useState<"board" | "attention" | "trash">("board");
   const [purging, setPurging] = useState("");
@@ -67,6 +70,7 @@ export default function KanbanPanel({
     original.current = JSON.stringify(card);
     setEditor({ ...card });
     setConfirmDelete(false);
+    setPrereqSearch("");
   };
   const close = () => {
     if (busy) return;
@@ -190,17 +194,48 @@ export default function KanbanPanel({
       .replace(/[\\/]+$/, "")
       .split(/[\\/]/)
       .pop() || "Workspace";
+  const filtered = !!search.trim() || !!priorityFilter;
   const visible =
-    board?.cards.filter(
-      (c) =>
-        `${c.title} ${c.description}`
+    board?.cards.filter((c) => {
+      const botName =
+        bots.find((b) => b.id === c.assignment?.bot_id)?.name || "";
+      return (
+        `${c.title} ${c.description} ${botName}`
           .toLowerCase()
           .includes(search.toLowerCase()) &&
-        (view !== "attention" || needsAttention(c, board.cards, today)),
-    ) || [];
+        (!priorityFilter || c.priority === priorityFilter) &&
+        (view !== "attention" || needsAttention(c, board.cards, today))
+      );
+    }) || [];
+  const quickAdd = (column: Column) => {
+    const title = (quick[column] || "").trim();
+    if (!title || !board || readOnly) return;
+    void perform(
+      {
+        action: "save",
+        revision: board.revision,
+        card: {
+          id: crypto.randomUUID(),
+          title,
+          description: "",
+          column,
+          priority: "normal",
+        },
+      },
+      () => setQuick((q) => ({ ...q, [column]: "" })),
+    );
+  };
   const attentionCount =
     board?.cards.filter((c) => needsAttention(c, board.cards, today)).length ||
     0;
+  const overdueCount =
+    board?.cards.filter((c) => isOverdue(c, today)).length || 0;
+  const blockedCount =
+    board?.cards.filter(
+      (c) => c.column !== "done" && taskBlockers(c, board.cards).length > 0,
+    ).length || 0;
+  const reviewCount =
+    board?.cards.filter((c) => c.column === "review").length || 0;
   const planning = (card: Card) => {
     const blocked = taskBlockers(card, board?.cards || []);
     return (
@@ -271,21 +306,13 @@ export default function KanbanPanel({
           </div>
           <div className="kanban-header-actions">
             <button
-              onClick={() =>
-                void openUrl("https://velumix.github.io/suncity-kanban/")
-              }
-              title="Open the Sun City RP development board in your browser"
-            >
-              <Icon name="board" size={16} />
-              Sun City RP
-            </button>
-            <button
+              className="kanban-icon-btn"
+              aria-label="Refresh"
               disabled={busy}
               onClick={() => void perform({ action: "load" })}
-              title="Load the latest board"
+              title="Refresh — load the latest board"
             >
               <Icon name="reset" size={16} />
-              Refresh
             </button>
             <button aria-label="Close Kanban" disabled={busy} onClick={close}>
               <Icon name="close" size={18} />
@@ -396,9 +423,23 @@ export default function KanbanPanel({
                 Scheduled work waits until every selected task is Done. Choose
                 up to 20.
               </p>
+              <input
+                aria-label="Search prerequisites"
+                type="search"
+                placeholder="Search prerequisites…"
+                value={prereqSearch}
+                onChange={(e) => setPrereqSearch(e.target.value)}
+              />
               <div>
                 {board?.cards
-                  .filter((c) => c.id !== editor.id)
+                  .filter(
+                    (c) =>
+                      c.id !== editor.id &&
+                      (editor.dependencies?.includes(c.id) ||
+                        c.title
+                          .toLowerCase()
+                          .includes(prereqSearch.toLowerCase())),
+                  )
                   .map((c) => (
                     <label key={c.id}>
                       <input
@@ -600,23 +641,52 @@ export default function KanbanPanel({
         ) : (
           <>
             <div className="kanban-tools">
-              <div>
+              <div className="kanban-counts" aria-label="Board summary">
                 <strong>{board?.cards.length || 0} tasks</strong>
                 <span>
-                  {board?.cards.filter((c) => c.column === "done").length || 0}{" "}
-                  done{readOnly ? " · View only" : " · Saved on your desktop"}
+                  {board?.cards.filter((c) => c.column !== "done").length || 0} open
+                  {" · "}
+                  {attentionCount} need attention
+                  {readOnly ? " · View only" : ""}
                 </span>
               </div>
               <div className="kanban-tools-main">
                 <input
                   aria-label="Search tasks"
                   type="search"
-                  placeholder="Search tasks…"
+                  placeholder="Search title, details, or bot…"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                 />
+                <select
+                  aria-label="Filter by priority"
+                  value={priorityFilter}
+                  onChange={(e) =>
+                    setPriorityFilter(e.target.value as "" | Card["priority"])
+                  }
+                >
+                  <option value="">All priorities</option>
+                  <option value="high">High</option>
+                  <option value="normal">Normal</option>
+                  <option value="low">Low</option>
+                </select>
                 {!readOnly && (
                   <>
+                    <button
+                      className="kanban-primary kanban-new-btn"
+                      disabled={busy || !board || board.cards.length >= 300}
+                      onClick={() =>
+                        edit({
+                          id: crypto.randomUUID(),
+                          title: "",
+                          description: "",
+                          column: "backlog",
+                          priority: "normal",
+                        })
+                      }
+                    >
+                      <Icon name="plus" size={15} /> New task
+                    </button>
                     <button
                       className="kanban-clear-btn"
                       disabled={
@@ -709,6 +779,26 @@ export default function KanbanPanel({
                 Trash <span>{board?.trash?.length || 0}</span>
               </button>
             </nav>
+            {view === "board" && attentionCount > 0 && (
+              <button
+                className="kanban-triage"
+                onClick={() => setView("attention")}
+              >
+                <strong>Needs you:</strong>
+                <span>
+                  {[
+                    reviewCount ? `${reviewCount} in review` : "",
+                    overdueCount ? `${overdueCount} overdue` : "",
+                    blockedCount ? `${blockedCount} blocked` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+                <span className="kanban-triage-go">
+                  Open Needs attention <Icon name="arrow" size={13} />
+                </span>
+              </button>
+            )}
             {view === "trash" ? (
               <div className="kanban-trash" aria-busy={busy}>
                 <div className="kanban-trash-head">
@@ -840,13 +930,18 @@ export default function KanbanPanel({
                       : visible.filter((c) => c.column === column.id);
                   return (
                     <section
-                      className={`kanban-column ${column.id}`}
+                      className={`kanban-column ${column.id}${dropTarget === column.id ? " drop-target" : ""}`}
                       key={column.id}
                       aria-label={column.title}
                       onDragOver={(e) => {
-                        if (dragging && !readOnly && view === "board")
+                        if (dragging && !readOnly && view === "board") {
                           e.preventDefault();
+                          setDropTarget(column.id);
+                        }
                       }}
+                      onDragLeave={() =>
+                        setDropTarget((t) => (t === column.id ? "" : t))
+                      }
                       onDrop={(e) => {
                         e.preventDefault();
                         const card = board?.cards.find(
@@ -855,6 +950,7 @@ export default function KanbanPanel({
                         if (card && !readOnly && view === "board")
                           move(card, column.id);
                         setDragging("");
+                        setDropTarget("");
                       }}
                     >
                       <div className="kanban-column-heading">
@@ -889,17 +985,36 @@ export default function KanbanPanel({
                       <div className="kanban-cards">
                         {cards.map((card, index) => (
                           <article
-                            className={`kanban-card${dragging === card.id ? " dragging" : ""}`}
+                            className={`kanban-card${dragging === card.id ? " dragging" : ""}${dropTarget === card.id ? " drop-before" : ""}`}
                             key={card.id}
+                            title="Click to edit · drag to move"
                             draggable={
-                              !busy && !readOnly && !search && view === "board"
+                              !busy && !readOnly && !filtered && view === "board"
                             }
+                            onClick={(e) => {
+                              if (
+                                (e.target as HTMLElement).closest(
+                                  "button,select,input,textarea,a",
+                                )
+                              )
+                                return;
+                              edit(card);
+                            }}
                             onDragStart={(e) => {
                               e.dataTransfer.setData("text/plain", card.id);
                               e.dataTransfer.effectAllowed = "move";
                               setDragging(card.id);
                             }}
-                            onDragEnd={() => setDragging("")}
+                            onDragEnd={() => {
+                              setDragging("");
+                              setDropTarget("");
+                            }}
+                            onDragOver={(e) => {
+                              if (dragging && dragging !== card.id) {
+                                e.preventDefault();
+                                setDropTarget(card.id);
+                              }
+                            }}
                             onDrop={(e) => {
                               if (dragging && dragging !== card.id) {
                                 e.preventDefault();
@@ -909,14 +1024,15 @@ export default function KanbanPanel({
                                 );
                                 if (from) move(from, column.id, card.id);
                                 setDragging("");
+                                setDropTarget("");
                               }
                             }}
                           >
-                            <span
-                              className={`kanban-priority ${card.priority}`}
-                            >
-                              {card.priority} priority
-                            </span>
+                            {card.priority === "high" && (
+                              <span className="kanban-priority high">
+                                High priority
+                              </span>
+                            )}
                             <button
                               className="kanban-card-title"
                               onClick={() => edit(card)}
@@ -971,7 +1087,9 @@ export default function KanbanPanel({
                             )}
                             <div className="kanban-card-actions">
                               <select
+                                className="kanban-move-select"
                                 aria-label={`Move ${card.title}`}
+                                title="Move to column"
                                 value={card.column}
                                 disabled={busy || readOnly}
                                 onChange={(e) =>
@@ -986,11 +1104,12 @@ export default function KanbanPanel({
                               </select>
                               <button
                                 aria-label={`Move ${card.title} up`}
+                                title="Move up"
                                 disabled={
                                   busy ||
                                   readOnly ||
                                   index === 0 ||
-                                  !!search ||
+                                  filtered ||
                                   view !== "board"
                                 }
                                 onClick={() => {
@@ -1003,11 +1122,12 @@ export default function KanbanPanel({
                               </button>
                               <button
                                 aria-label={`Move ${card.title} down`}
+                                title="Move down"
                                 disabled={
                                   busy ||
                                   readOnly ||
                                   index === cards.length - 1 ||
-                                  !!search ||
+                                  filtered ||
                                   view !== "board"
                                 }
                                 onClick={() =>
@@ -1064,24 +1184,53 @@ export default function KanbanPanel({
                           <div className="kanban-empty">
                             {busy && !board
                               ? "Loading…"
-                              : search
+                              : filtered
                                 ? "No matching tasks"
                                 : view === "attention"
                                   ? "Nothing needs attention right now."
-                                  : "A little room for what’s next."}
+                                  : "No tasks here yet"}
                           </div>
                         )}
                       </div>
+                      {view === "board" && !readOnly && (
+                        <form
+                          className="kanban-quickadd"
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            quickAdd(column.id);
+                          }}
+                        >
+                          <input
+                            aria-label={`Quick add to ${column.title}`}
+                            placeholder={`Add to ${column.title}…`}
+                            value={quick[column.id] || ""}
+                            disabled={busy || !board || board.cards.length >= 300}
+                            onChange={(e) =>
+                              setQuick((q) => ({
+                                ...q,
+                                [column.id]: e.target.value,
+                              }))
+                            }
+                          />
+                          <button
+                            type="submit"
+                            aria-label={`Quick add task to ${column.title}`}
+                            disabled={
+                              busy ||
+                              !board ||
+                              !(quick[column.id] || "").trim() ||
+                              board.cards.length >= 300
+                            }
+                          >
+                            <Icon name="plus" size={14} />
+                          </button>
+                        </form>
+                      )}
                     </section>
                   );
                 })}
               </div>
             )}
-            <footer className="kanban-footer">
-              {onWork && !readOnly
-                ? "Work on this prepares a message for your agent. You choose when to send it."
-                : "One board per workspace. Refresh to see changes from another screen."}
-            </footer>
           </>
         )}
       </div>

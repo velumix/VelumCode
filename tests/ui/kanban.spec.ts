@@ -10,7 +10,10 @@ test("planning flags overdue and blocked tasks, then restores deleted prerequisi
   await page.getByLabel("Due date").fill("2020-01-01");
   await page.getByRole("checkbox",{name:/Build API/}).check();
   await page.getByRole("button",{name:"Save task",exact:true}).click();
-  await page.getByRole("button",{name:/Needs attention/}).click();
+  await expect(page.locator(".kanban-triage")).toContainText("Needs you:");
+  await expect(page.locator(".kanban-triage")).toContainText("1 in review");
+  await expect(page.locator(".kanban-triage")).toContainText("1 overdue");
+  await page.getByRole("button",{name:/Open Needs attention/}).click();
   await expect(page.locator(".kanban-card")).toHaveCount(1);
   await expect(page.locator(".kanban-card")).toContainText("Overdue");
   await expect(page.getByRole("button",{name:/Work on this/})).toBeDisabled();
@@ -24,7 +27,7 @@ test("planning flags overdue and blocked tasks, then restores deleted prerequisi
   await page.getByRole("button",{name:"Restore Build API",exact:true}).click();
   await page.getByRole("button",{name:"Board",exact:true}).click();
   await page.getByLabel("Move Build API",{exact:true}).selectOption("done");
-  await page.getByRole("button",{name:/Needs attention/}).click();
+  await page.locator(".kanban-views").getByRole("button",{name:/Needs attention/}).click();
   await expect(page.getByRole("button",{name:/Mark done/})).toBeEnabled();
   await page.getByRole("button",{name:/Mark done/}).click();
   await expect(page.getByText("Nothing needs attention right now.")).toBeVisible();
@@ -106,7 +109,7 @@ test("Kanban creates, edits, moves, reorders, searches and persists tasks", asyn
   await page.reload();
   await page.getByRole("button", { name: "Kanban", exact: true }).click();
   await expect(page.locator(".progress .kanban-priority")).toHaveText(
-    "high priority",
+    "High priority",
   );
   await page.locator(".progress .kanban-card").dragTo(page.locator(".done"));
   await expect(page.locator(".done .kanban-card-title")).toHaveText(
@@ -172,6 +175,38 @@ test("Work on this opens a fresh draft without sending or changing the old one",
   await expect(page.locator(".chat-wrap:not(.hidden) textarea")).toHaveValue(
     "Existing conversation draft",
   );
+});
+test("Quick-add, priority filter, and card-body click refine board flow", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Kanban", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: /Sun City/ }),
+  ).toHaveCount(0);
+  await page.getByLabel("Quick add to Backlog").fill("Quick win");
+  await page
+    .getByRole("button", { name: "Quick add task to Backlog", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "Quick win", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Title", { exact: true })).toHaveCount(0);
+  await add(page, "Urgent fix");
+  await page.getByRole("button", { name: "Urgent fix", exact: true }).click();
+  await page.getByLabel("Task priority").selectOption("high");
+  await page.getByRole("button", { name: "Save task", exact: true }).click();
+  await page.getByLabel("Filter by priority").selectOption("high");
+  await expect(page.locator(".kanban-card")).toHaveCount(1);
+  await expect(page.locator(".kanban-card")).toContainText("Urgent fix");
+  await page.getByLabel("Filter by priority").selectOption("");
+  await expect(page.locator(".kanban-card")).toHaveCount(2);
+  await page.locator(".backlog .kanban-card p").first().click();
+  await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
+  expect(
+    (await new AxeBuilder({ page }).include(".kanban-panel").analyze())
+      .violations,
+  ).toEqual([]);
 });
 test("Bulk actions clear done tasks, clear all tasks, and empty trash with confirmation", async ({
   page,

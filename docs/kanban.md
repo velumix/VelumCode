@@ -3,10 +3,12 @@
 Open **Kanban** from the desktop sidebar, command menu, or phone header. Conversations using the same workspace share a board.
 
 - Four columns: Backlog, In progress, Review and Done.
-- Cards have a title, details, Low/Normal/High priority, an optional due date, and up to 20 prerequisites.
-- Drag a card onto a column to append it, or onto a card to place it before that card. Status menus and Move up buttons provide touch and keyboard alternatives.
-- Search matches titles and details. Reordering is disabled while filtering.
-- Click a title to edit or delete a card. Unsaved edits require explicit discard.
+- Cards have a title, details, Low/Normal/High priority, an optional due date, and up to 20 prerequisites. Only High priority is labelled on the card face; due, blocked, and bot chips appear only when they apply.
+- Type in a column's quick-add field and press Enter (or the + button) to create a task with just a title, without opening the editor. **New task** or a column's + opens the full editor.
+- Drag a card onto a column to append it, or onto a card to place it before that card; the target column and insertion point highlight while dragging. Status menus and Move up/down buttons provide touch and keyboard alternatives.
+- Search matches titles, details, and assigned bot names, and can be combined with the priority filter. Reordering is disabled while filtering.
+- Click anywhere on a card to edit or delete it. Unsaved edits require explicit discard. Prerequisites in the editor can be searched by title.
+- When anything is overdue, blocked, or waiting in Review, a triage strip under the view tabs summarises it (“Needs you: 1 in review · 1 overdue”) and opens **Needs attention**. The Review lane is highlighted as the human decision gate.
 - **Work on this** prepares a draft. Desktop opens a new conversation with the current provider/model and the board's workspace. Phone appends to the current conversation's draft. Neither automatically sends a message or changes card status.
 
 ## Persistence and phone access
