@@ -68,8 +68,16 @@ pub enum AgentEvent {
     },
     MemoryContext {
         titles: Vec<String>,
+        #[serde(default)]
+        reasons: Vec<String>,
         bytes: usize,
         budget_bytes: usize,
+    },
+    ContextPack {
+        hash: String,
+        bytes: usize,
+        files: usize,
+        cached: bool,
     },
     TurnStart {
         prompt: String,

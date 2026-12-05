@@ -8,7 +8,8 @@ interface Props {
   usage: UsageSnapshot;
   /** Subscription windows from the signed-in account, when reported. */
   limits?: RateLimits | null;
-  memory: { titles: string[]; bytes: number } | null;
+  memory: { titles: string[]; reasons?: string[]; bytes: number } | null;
+  contextPack?: { hash: string; bytes: number; files: number; cached: boolean } | null;
   provider: Provider;
   running: boolean;
   elapsed: number | null;
@@ -35,7 +36,7 @@ function limitStatus(status: string): string | null {
   return status.replace(/_/g, " ");
 }
 
-export default function UsageStrip({ usage, limits, memory, provider, running, elapsed, active }: Props) {
+export default function UsageStrip({ usage, limits, memory, contextPack, provider, running, elapsed, active }: Props) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -132,7 +133,11 @@ export default function UsageStrip({ usage, limits, memory, provider, running, e
       {memory && memory.bytes > 0 && <section>
         <div className="usage-section-title">Memory added<span>~{tokens(memoryTokens)} tokens</span></div>
         <p>{memory.bytes.toLocaleString()} bytes · {memory.titles.length ? `${memory.titles.length} note${memory.titles.length === 1 ? "" : "s"} recalled` : "Learning instructions"}. Memory tokens are an estimate, separate from provider counters.</p>
-        {memory.titles.length > 0 && <ul>{memory.titles.map((title, index) => <li key={index}>{title}</li>)}</ul>}
+        {memory.titles.length > 0 && <ul>{memory.titles.map((title, index) => <li key={index}>{title}{memory.reasons?.[index] ? <small> · {memory.reasons[index]}</small> : null}</li>)}</ul>}
+      </section>}
+      {contextPack && <section>
+        <div className="usage-section-title">Project context pack<span>{contextPack.cached ? "Cached · unchanged" : `${contextPack.bytes.toLocaleString()} bytes`}</span></div>
+        <p>{contextPack.cached ? `Pack ${contextPack.hash} was already sent in this conversation and has not changed, so it was not resent.` : `${contextPack.files.toLocaleString()} files mapped · pack ${contextPack.hash}. Repo map, commands and git state were supplied by the host so the model does not need to hunt for them.`}</p>
       </section>}
     </div>}
   </div>;

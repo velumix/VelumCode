@@ -745,6 +745,9 @@ pub async fn providers_auth_overview() -> serde_json::Value {
             "opencode": {
                 "installed": Provider::OpenCode.resolve().is_some(),
             },
+            "mimo": {
+                "installed": Provider::MiMo.resolve().is_some(),
+            },
         })
     })
     .await

@@ -5,9 +5,12 @@ API-only model service with no CLI. This bridge is that CLI: a small Node
 script that speaks Velum's provider protocol on stdout and SubQ's
 OpenAI-compatible Chat Completions API over HTTPS.
 
-- API: `POST https://api.subq.ai/v1/chat/completions` (streaming), models
-  `subq-savant-1.4` / `subq-savant-latest`, `reasoning_effort` low|high|max.
-  Temperature is omitted (Savant only accepts `1`).
+- API: `POST https://api.subq.ai/v1/chat/completions` (streaming, with
+  `stream_options.include_usage` so the trailing chunk carries token usage),
+  models `subq-savant-1.4` / `subq-savant-latest`, `reasoning_effort`
+  low|high|max. Temperature is omitted (Savant only accepts `1`). Reasoning
+  arrives in `delta.reasoning` and is not shown as the answer. A stream that
+  ends before `data: [DONE]` is a failed turn, never a saved transcript.
 - Events emitted (`step_start`, cumulative `text`, `step_finish` with token
   usage, `error`) match `opencode run --format json`, which Velum already
   folds into chat, usage and history.

@@ -56,7 +56,7 @@ const CAPABILITY_ITEMS: { key: keyof Permissions; label: string; hint: string }[
   {
     key: "swarm",
     label: "Multi-provider swarm delegation",
-    hint: "Delegate subtasks or run /swarm across Codex, Claude, Antigravity, Muse, OpenCode, Bonsai Fast, and Velum Bots",
+    hint: "Delegate subtasks or run /swarm across Codex, Claude, Antigravity, Muse, OpenCode, MiMo Code, Bonsai Fast, and Velum Bots",
   },
 ];
 

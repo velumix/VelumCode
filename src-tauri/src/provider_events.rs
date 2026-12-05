@@ -361,7 +361,7 @@ impl Stream {
             Provider::Codex => self.codex(value),
             Provider::Claude => self.claude(value),
             Provider::Antigravity | Provider::Bonsai => self.antigravity(value),
-            Provider::OpenCode | Provider::SubQ => self.opencode(value),
+            Provider::OpenCode | Provider::SubQ | Provider::MiMo => self.opencode(value),
             Provider::Muse => self.muse.fold_line(&value.to_string()),
         }
     }
@@ -893,18 +893,31 @@ impl Stream {
                         "failed",
                         None,
                         Some(format!(
-                            "OpenCode step ended with reason {:?}.",
+                            "{} step ended with reason {:?}.",
+                            self.provider.label(),
                             part["reason"].as_str().unwrap_or("unknown")
                         )),
                     ));
                 }
                 events
             }
-            "error" => vec![end(
-                "failed",
-                None,
-                Some(format!("OpenCode: {}", text(&value["error"], "message"))),
-            )],
+            "error" => {
+                // OpenCode puts the text at `error.message`; API errors
+                // (e.g. MiMo's 401) nest it under `error.data.message`.
+                let error = &value["error"];
+                let mut message = text(error, "message");
+                if message.is_empty() {
+                    message = text(&error["data"], "message");
+                }
+                if message.is_empty() {
+                    message = text(error, "name");
+                }
+                vec![end(
+                    "failed",
+                    None,
+                    Some(format!("{}: {message}", self.provider.label())),
+                )]
+            }
             _ => vec![],
         }
     }
@@ -1190,6 +1203,19 @@ mod tests {
         let events = stream.fold_line(free_limit);
         assert!(
             matches!(&events[0], Event::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason.contains("Free usage limit"))
+        );
+    }
+    #[test]
+    fn mimo_api_error_surfaces_nested_message() {
+        // Real `mimo run --format json` line without credentials (0.1.18).
+        let mut stream = Stream::new(Provider::MiMo);
+        let events = stream.fold_line(r#"{"type":"error","timestamp":1796502657857,"sessionID":"ses_ffe5db818f9ccfferPpZyK2qNX","error":{"name":"APIError","data":{"message":"Invalid API Key: Please provide valid API Key","statusCode":401,"isRetryable":false}}}"#);
+        assert_eq!(
+            stream.session_id.as_deref(),
+            Some("ses_ffe5db818f9ccfferPpZyK2qNX")
+        );
+        assert!(
+            matches!(&events[0], Event::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason == "MiMo Code: Invalid API Key: Please provide valid API Key")
         );
     }
     #[test]

@@ -16,6 +16,7 @@ const SWARM_BUILTIN_TARGETS: { id: string; label: string; detail: string }[] = [
   { id: "antigravity", label: "Antigravity", detail: "Google Gemini / Agy CLI worker" },
   { id: "muse", label: "Muse", detail: "Velum Muse CLI worker" },
   { id: "opencode", label: "OpenCode", detail: "Multi-model CLI worker" },
+  { id: "mimo", label: "MiMo Code", detail: "Xiaomi MiMo CLI worker" },
 ];
 
 interface Props {

@@ -23,9 +23,15 @@ CLIs. Bridge source and design notes: [providers/subq/README.md](../providers/su
 Get a key at [console.subq.ai/api-keys](https://console.subq.ai/api-keys),
 then in Velum choose **SubQ** in the provider picker and click **Add SubQ
 API key**. Velum verifies the key against `api.subq.ai` before saving it in
-its app-config folder (`subq.json`); the key is passed only to the bridge
-process and never enters the repo, logs, or browser storage. A
-`SUBQ_API_KEY` environment variable, when set, takes precedence.
+its app-config folder (`subq.json`): because SubQ's model list is public,
+verification probes Chat Completions with a deliberately invalid
+`temperature` — SubQ checks auth first and rejects the body before anything
+is generated or billed, so a 400 means the key is live and a 401 means it is
+not. The key is passed only to the bridge process and never enters the repo,
+logs, or browser storage. A `SUBQ_API_KEY` environment variable, when set,
+takes precedence. (SubQ Snap, the `subq-snap-1.3` decisions API, is a
+separate typed-decision service and is not a chat model, so it is not part
+of this provider.)
 
 ## Scope and limits
 

@@ -267,12 +267,15 @@ pub fn diagnostics(app: &tauri::AppHandle, workspace: &str, id: Option<&str>) ->
         "progress":s.provider_progress,"last_retry":s.last_provider_retry,
         "detail":"Observed in this conversation's provider stream. Does not verify workspace access or external tool connections."
     }));
+    let pack = crate::context_pack::build(path);
+    let context_pack = json!({"hash":pack.hash,"bytes":pack.bytes,"files":pack.file_count,"truncated":pack.truncated});
     json!({
         "app":"Velum Code", "version":env!("CARGO_PKG_VERSION"), "host_os":std::env::consts::OS,
         "checked_at":crate::automation::now(),
         "workspace":{"path":"<selected-project>","message":"Host and active agent results are separate. Untested is not a pass.","git_repository":repository(path).is_some()},
         "workspace_access":access,
         "providers":providers, "memory":memory,
+        "context_pack":context_pack,
         "provider_runtime":runtime,
         "agent_tools":crate::tool_bridge::context(app),
         "turn_measurement":id.and_then(|id|app.state::<crate::runner::AgentState>().measurement(id,path)),

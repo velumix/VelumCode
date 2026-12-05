@@ -17,6 +17,7 @@ export interface ProvidersAuthOverview {
   bonsai?: { installed: boolean };
   muse?: { installed: boolean };
   opencode?: { installed: boolean };
+  mimo?: { installed: boolean };
 }
 
 interface LoginSnapshot {
@@ -394,6 +395,7 @@ export default function ProvidersAuthModal({
                 ["Bonsai", overview?.bonsai?.installed],
                 ["Muse", overview?.muse?.installed],
                 ["OpenCode", overview?.opencode?.installed],
+                ["MiMo Code", overview?.mimo?.installed],
               ] as const
             ).map(([label, ok]) => (
               <div key={label} className="phone-provider-mini">

@@ -50,7 +50,7 @@ export interface SessionDashboardProps {
     [key: string]: unknown;
   }[];
   usage: UsageSnapshot;
-  memoryUsage: { titles: string[]; bytes: number } | null;
+  memoryUsage: { titles: string[]; reasons?: string[]; bytes: number } | null;
   selectedDiffFile: string | null;
   onSelectDiffFile: (path: string | null) => void;
   onInsertDraft?: (text: string) => void;
@@ -971,7 +971,7 @@ export default function SessionDashboard({
                 <strong>Active Memory & Guidance ({memoryUsage.titles.length})</strong>
                 <div className="sd-memory-notes">
                   {memoryUsage.titles.map((title, i) => (
-                    <span key={i} className="sd-memory-chip">
+                    <span key={i} className="sd-memory-chip" title={memoryUsage.reasons?.[i] || undefined}>
                       <Icon name="memory" size={11} style={{ marginRight: "4px" }} />
                       {title}
                     </span>

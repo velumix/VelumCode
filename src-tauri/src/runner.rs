@@ -38,6 +38,7 @@ pub struct AgentSession {
     options: Mutex<RunOptions>,
     skill_ids: Mutex<Vec<String>>,
     memory: Mutex<crate::memory::Session>,
+    context_pack: Mutex<crate::context_pack::PackSession>,
     workspace: std::path::PathBuf,
     child: Mutex<Option<Arc<SharedChild>>>,
     running: Mutex<bool>,
@@ -1363,6 +1364,7 @@ fn spawn_reader(
                     Provider::Bonsai => "Bonsai local llama-server per-step accounting for this turn",
                     Provider::OpenCode => "OpenCode step accounting for this turn",
                     Provider::SubQ => "SubQ step accounting for this turn",
+                    Provider::MiMo => "MiMo Code step accounting for this turn",
                 }
             }.into();
         }
@@ -1460,6 +1462,7 @@ fn spawn_reader(
                 // relevant context next time rather than trusting its history.
                 *session.memory.lock().unwrap() = crate::memory::Session::default();
                 *session.shared_memory.lock().unwrap() = crate::memory::Session::default();
+                *session.context_pack.lock().unwrap() = Default::default();
             }
             if matches!(&terminal,Some(AgentEvent::TurnEnd{status,..}) if status=="completed") {
                 let bad_memory =
@@ -1726,6 +1729,7 @@ pub fn agent_new(
                 options: Mutex::new(options.clone()),
                 skill_ids: Mutex::new(skill_ids.clone()),
                 memory: Mutex::new(crate::memory::Session::default()),
+                context_pack: Mutex::new(Default::default()),
                 workspace: workspace.clone(),
                 child: Mutex::new(None),
                 running: Mutex::new(false),
@@ -1940,6 +1944,7 @@ fn change_permissions(app: &AppHandle, id: &str, session: &AgentSession, yolo: b
         *resume = String::new();
         *session.memory.lock().unwrap() = Default::default();
         *session.shared_memory.lock().unwrap() = Default::default();
+        *session.context_pack.lock().unwrap() = Default::default();
         app.state::<crate::history::HistoryState>()
             .resume_id(id, &resume);
         *session.measurement.lock().unwrap() = None;
@@ -2299,6 +2304,7 @@ fn send_inner(
                 true,
             )?;
             usage.bytes += shared_usage.bytes;
+            usage.reasons.extend(shared_usage.reasons);
             usage.titles.extend(shared_usage.titles);
             usage.budget_bytes = bot.memory_budget;
             Ok((
@@ -2377,6 +2383,25 @@ fn send_inner(
     if let Some(prefix) = prepared.strip_suffix(&prompt) {
         let prefix = prefix.strip_suffix("Current request:\n").unwrap_or(prefix);
         prepared = format!("{prefix}{skills_block}{antigravity_guard}Current request:\n{prompt}");
+    }
+    // Project Context Pack: host-built repo map/commands/git, re-sent only
+    // when its hash changes (or every 8 turns). Models should not need to
+    // hunt for this with search/read calls.
+    let mut next_pack = session.context_pack.lock().unwrap().clone();
+    let pack = if check_access {
+        None
+    } else {
+        crate::context_pack::inject(workspace, &mut next_pack)
+    };
+    let pack_info = match &pack {
+        Some(p) => Some((p.hash.clone(), p.bytes, p.file_count, false)),
+        None if !next_pack.hash.is_empty() && !check_access => {
+            Some((next_pack.hash.clone(), 0, 0, true))
+        }
+        None => None,
+    };
+    if let Some(p) = &pack {
+        prepared = format!("{}{prepared}", p.text);
     }
     let source = if managed {
         "scheduler"
@@ -2542,6 +2567,7 @@ fn send_inner(
     };
     *session.memory.lock().unwrap() = next_memory;
     *session.shared_memory.lock().unwrap() = next_shared;
+    *session.context_pack.lock().unwrap() = next_pack;
     let stdout = child.stdout.take().ok_or_else(|| {
         let _ = child.kill();
         "could not capture agent output".to_string()
@@ -2609,10 +2635,18 @@ fn send_inner(
         &id,
         AgentEvent::MemoryContext {
             titles: memory_usage.titles,
+            reasons: memory_usage.reasons,
             bytes: memory_usage.bytes,
             budget_bytes: memory_usage.budget_bytes,
         },
     );
+    if let Some((hash, bytes, files, cached)) = pack_info {
+        emit(
+            &app,
+            &id,
+            AgentEvent::ContextPack { hash, bytes, files, cached },
+        );
+    }
     if !skipped_images.is_empty() {
         emit(
             &app,
@@ -2818,6 +2852,7 @@ mod tests {
                 options: Mutex::new(RunOptions::default()),
                 skill_ids: Mutex::new(Vec::new()),
                 memory: Mutex::new(Default::default()),
+                context_pack: Mutex::new(Default::default()),
                 workspace,
                 child: Mutex::new(None),
                 running: Mutex::new(false),
@@ -2871,6 +2906,7 @@ mod tests {
                 options: Mutex::new(RunOptions::default()),
                 skill_ids: Mutex::new(Vec::new()),
                 memory: Mutex::new(Default::default()),
+                context_pack: Mutex::new(Default::default()),
                 workspace: workspace.clone(),
                 child: Mutex::new(None),
                 running: Mutex::new(false),

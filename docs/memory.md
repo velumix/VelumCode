@@ -49,7 +49,9 @@ Reads use the current files on each turn. Content hashes detect edits even when 
 
 ## Retrieval and cost
 
-Retrieval ranks active notes by words shared with the request, with extra weight for title/tag matches and pinned notes. It picks the most relevant paragraph from each selected note. Up to four excerpts of at most 1,200 bytes each enter a turn. Framing, withdrawal messages, and learning instructions count against the same hard byte limit.
+By default the SQLite v2 store ranks active notes: FTS5 narrows candidates, BM25 ranks 600-byte chunks (title/tag weight, pin and lesson boosts, recency and usage decay), and the local Bonsai fast server optionally reranks the shortlist (`VELUM_BONSAI_RERANK=0` disables it; unreachable Bonsai keeps the BM25 order). Up to six chunks of at most 1,200 bytes each enter a turn. The usage strip shows why each note was recalled. Set `VELUM_MEMORY_V2=0` to fall back to the v1 Markdown path, which ranks by shared words and picks the best paragraph from up to four notes. Framing, withdrawal messages, and learning instructions count against the same hard byte limit.
+
+Near-duplicate suggestions (paraphrases of an active note) wait in **Review** as merge candidates instead of piling up. Active, unpinned notes untouched for 90 days appear under **Stale** for review or archiving; nothing auto-deletes. The `vault_search` agent tool returns the same ranked excerpts with scores and reasons, not full note bodies.
 
 Each live native conversation tracks the revision of notes already supplied. Unchanged excerpts are normally omitted for the next seven turns and become eligible again on the eighth. Edits are eligible immediately; archived/deleted notes get a withdrawal instruction. New conversations retrieve afresh. Failed or stopped turns reset the reuse cache, since the CLI may not have accepted its input.
 
@@ -57,7 +59,7 @@ The compact status strip above the desktop composer shows a context ring, averag
 
 Memory usage reports actual bytes added. Memory token figures marked `~` are rough estimates, not billing counts; tokenization varies by model and language. This budget limits the memory added by Velum, not the provider's full conversation history or tool output. Providers may retain earlier context, so disabling or deleting a memory cannot erase it from an existing conversation. Start a fresh conversation to clear that context.
 
-No vector database, embeddings, background summarizer, or full chat archive is created. This first version uses lexical matching rather than semantic search. Similar facts with different wording can still become separate notes; review and merge them manually. Terminal sessions keep their own CLI behavior and do not receive this prompt augmentation.
+No vector database, shipped embedding model, background summarizer, or full chat archive is created. Semantic help comes only from the optional local Bonsai rerank; with Bonsai off, retrieval is lexical (FTS5/BM25). Similar facts with different wording are caught as near-duplicates at capture time and sent to Review. Terminal sessions keep their own CLI behavior and do not receive this prompt augmentation.
 
 ## Access
 

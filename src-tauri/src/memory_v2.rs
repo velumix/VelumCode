@@ -35,7 +35,96 @@ const K1: f64 = 1.2;
 const B: f64 = 0.75;
 
 pub fn enabled() -> bool {
-    std::env::var("VELUM_MEMORY_V2").is_ok_and(|v| v == "1")
+    // v2 is the default store since the Context Pack release. Set
+    // VELUM_MEMORY_V2=0 to fall back to the v1 Markdown-only path.
+    !matches!(std::env::var("VELUM_MEMORY_V2").as_deref(), Ok("0"))
+}
+
+fn bonsai_rerank_enabled() -> bool {
+    !matches!(std::env::var("VELUM_BONSAI_RERANK").as_deref(), Ok("0"))
+}
+
+/// Best-effort semantic rerank via the local Bonsai fast server. Returns a
+/// 0-based order, or `None` when Bonsai is unreachable/slow/unparseable, in
+/// which case callers keep the BM25 order. Never blocks beyond ~700 ms.
+fn bonsai_order(query: &str, hits: &[Hit]) -> Option<Vec<usize>> {
+    if !bonsai_rerank_enabled() || hits.len() < 2 {
+        return None;
+    }
+    let listing: Vec<String> = hits
+        .iter()
+        .enumerate()
+        .map(|(i, h)| format!("{}. [{}] {}", i + 1, h.record.title, crate::memory::cut(&h.text, 180)))
+        .collect();
+    let prompt = format!(
+        "Rank these memory excerpts for the request. Return ONLY comma-separated numbers, best first.\nRequest: {}\n{}",
+        crate::memory::cut(query, 500),
+        listing.join("\n")
+    );
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_millis(700))
+        .build()
+        .ok()?;
+    let payload = serde_json::json!({
+        "model": "bonsai-fast",
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 40, "temperature": 0.0
+    });
+    let resp = client
+        .post("http://127.0.0.1:8090/v1/chat/completions")
+        .header("Content-Type", "application/json")
+        .body(payload.to_string())
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = serde_json::from_str(&resp.text().ok()?).ok()?;
+    let text = body["choices"][0]["message"]["content"].as_str()?;
+    let mut order: Vec<usize> = vec![];
+    for part in text.split(|c: char| !c.is_ascii_digit()) {
+        if part.is_empty() {
+            continue;
+        }
+        if let Ok(n) = part.parse::<usize>() {
+            if n >= 1 && n <= hits.len() && !order.contains(&(n - 1)) {
+                order.push(n - 1);
+            }
+        }
+    }
+    if order.is_empty() { None } else { Some(order) }
+}
+
+fn rerank<'a>(query: &str, hits: Vec<Hit<'a>>) -> (Vec<Hit<'a>>, bool) {
+    let Some(order) = bonsai_order(query, &hits) else {
+        return (hits, false);
+    };
+    let mut taken = vec![false; hits.len()];
+    let mut out: Vec<Hit> = Vec::with_capacity(hits.len());
+    // Rebuild by index: hits are consumed in original order buckets.
+    let mut buckets: Vec<Option<Hit>> = hits.into_iter().map(Some).collect();
+    for idx in &order {
+        if let Some(hit) = buckets[*idx].take() {
+            taken[*idx] = true;
+            out.push(hit);
+        }
+    }
+    for hit in buckets.into_iter().flatten() {
+        out.push(hit);
+    }
+    let _ = taken;
+    (out, true)
+}
+
+fn jaccard(a: &str, b: &str) -> f64 {
+    let sa: std::collections::HashSet<String> = tokens(a).into_iter().collect();
+    let sb: std::collections::HashSet<String> = tokens(b).into_iter().collect();
+    if sa.is_empty() || sb.is_empty() {
+        return 0.0;
+    }
+    let inter = sa.intersection(&sb).count() as f64;
+    let union = sa.union(&sb).count() as f64;
+    if union == 0.0 { 0.0 } else { inter / union }
 }
 
 /// Tokenize like v1 `terms()`, but keep counts for BM25. Keep the stopwords in
@@ -107,6 +196,7 @@ pub struct Store2 {
     root: PathBuf,
     lock: Mutex<()>,
     force: AtomicBool,
+    force_off: AtomicBool,
 }
 
 impl Store2 {
@@ -115,6 +205,7 @@ impl Store2 {
             root: v1root.join(".v2"),
             lock: Mutex::new(()),
             force: AtomicBool::new(false),
+            force_off: AtomicBool::new(false),
         }
     }
 
@@ -125,6 +216,15 @@ impl Store2 {
     #[cfg(test)]
     pub(crate) fn set_forced(&self, value: bool) {
         self.force.store(value, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_force_off(&self, value: bool) {
+        self.force_off.store(value, Ordering::Relaxed);
+    }
+
+    pub(crate) fn disabled(&self) -> bool {
+        self.force_off.load(Ordering::Relaxed)
     }
 
     fn db_path(&self) -> PathBuf {
@@ -630,9 +730,18 @@ impl Store2 {
                 crate::memory::normalized(&r.title) == crate::memory::normalized(&note.title)
                     && r.status == Status::Active
             });
+            // Near-duplicates (paraphrases) go to Review as merge candidates
+            // instead of silently piling up as separate active notes.
+            let near_duplicate = self.load()?.records.iter().any(|r| {
+                r.status == Status::Active
+                    && r.scope == Scope::Project
+                    && r.project_key == key
+                    && jaccard(&r.body, &note.body) > 0.85
+            });
             let status = if mode == Capture::Automatic
                 && settings.capture == Capture::Automatic
                 && !collision
+                && !near_duplicate
             {
                 Status::Active
             } else {
@@ -772,8 +881,10 @@ impl Store2 {
         if let Some(ids) = fts_candidates(&self.root, prompt) {
             active.retain(|r| r.pinned || ids.contains(&r.id));
         }
-        let ranked = rank(&active, prompt);
+        let (ranked, reranked) = rerank(prompt, rank(&active, prompt));
         let mut titles = vec![];
+        let mut reasons = vec![];
+        let mut used_ids: Vec<String> = vec![];
         let mut chunks_used = 0;
         for hit in ranked {
             if chunks_used >= MAX_CHUNKS {
@@ -794,6 +905,15 @@ impl Store2 {
             if !titles.iter().any(|t| t == &record.title) {
                 context.push_str(&header);
                 titles.push(record.title.clone());
+                let base = if record.pinned {
+                    "Pinned"
+                } else if record.boost > 0.0 {
+                    "Lesson boost · BM25 chunk"
+                } else {
+                    "BM25 chunk"
+                };
+                reasons.push(if reranked { format!("{base} · Bonsai rerank") } else { base.into() });
+                used_ids.push(record.id.clone());
             }
             context.push_str(excerpt);
             context.push('\n');
@@ -820,10 +940,27 @@ impl Store2 {
         if prefix.len() > settings.budget_bytes {
             prefix.clear();
             titles.clear();
+            reasons.clear();
+            used_ids.clear();
             *session = previous;
+        }
+        if !used_ids.is_empty() {
+            // Usage feedback: recalled notes gain use_count/last_used so the
+            // ranker's usage signal reflects reality. Best-effort only.
+            if let Ok(mut fresh) = self.load() {
+                let now = crate::memory::now();
+                for record in fresh.records.iter_mut() {
+                    if used_ids.contains(&record.id) {
+                        record.use_count += 1;
+                        record.last_used = now;
+                    }
+                }
+                let _ = self.save_file(&fresh);
+            }
         }
         let usage = Usage {
             titles,
+            reasons,
             bytes: prefix.len(),
             budget_bytes: settings.budget_bytes,
         };
@@ -836,6 +973,49 @@ impl Store2 {
             usage,
             settings.capture,
         ))
+    }
+}
+
+impl Store2 {
+    pub(crate) fn ranked_notes(
+        &self,
+        workspace: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::memory::RankedNote>, String> {
+        let _guard = self.lock.lock().map_err(|_| "Memory is busy.")?;
+        let file = self.load()?;
+        let key = crate::memory::project_key(workspace);
+        let mut active: Vec<&Record> = Self::scoped(&file, &key)
+            .into_iter()
+            .filter(|r| r.status == Status::Active)
+            .collect();
+        if let Some(ids) = fts_candidates(&self.root, query) {
+            active.retain(|r| r.pinned || ids.contains(&r.id));
+        }
+        let (ranked, reranked) = rerank(query, rank(&active, query));
+        Ok(ranked
+            .into_iter()
+            .take(limit.clamp(1, 8))
+            .map(|hit| crate::memory::RankedNote {
+                id: hit.record.id.clone(),
+                title: hit.record.title.clone(),
+                tags: hit.record.tags.clone(),
+                scope: hit.record.scope,
+                excerpt: crate::memory::cut(&hit.text, MAX_EXCERPT_BYTES).to_string(),
+                score: (hit.score * 100.0).round() / 100.0,
+                reason: {
+                    let base = if hit.record.pinned {
+                        "Pinned"
+                    } else if hit.record.boost > 0.0 {
+                        "Lesson boost · BM25 chunk"
+                    } else {
+                        "BM25 chunk"
+                    };
+                    if reranked { format!("{base} · Bonsai rerank") } else { base.into() }
+                },
+            })
+            .collect())
     }
 }
 
@@ -1543,6 +1723,23 @@ mod tests {
             )
             .unwrap();
         assert_eq!(view.notes.len(), 1);
+    }
+
+    #[test]
+    fn ranked_notes_return_scored_excerpts_with_reasons() {
+        let v = Vault::new();
+        v.add("alpha", "Deploy", "Deployments use the blue green pipeline with canary checks.", Scope::Project, Status::Active, false);
+        v.add("alpha", "Lunch", "The team prefers concise status updates at noon.", Scope::Project, Status::Active, false);
+        let hits = v.v2().ranked_notes("alpha", "blue green deployment pipeline", 4).unwrap();
+        assert!(!hits.is_empty());
+        assert!(hits.iter().any(|h| h.title == "Deploy" && h.excerpt.contains("blue")));
+        assert!(hits.iter().all(|h| !h.reason.is_empty() && h.score > 0.0));
+    }
+
+    #[test]
+    fn jaccard_flags_paraphrases_and_not_unrelated_text() {
+        assert!(jaccard("use sqlite for the local store", "use sqlite for local store") > 0.5);
+        assert!(jaccard("use sqlite for the local store", "deploy with kubernetes tomorrow") < 0.3);
     }
 
     fn walk(dir: &Path) -> Vec<PathBuf> {

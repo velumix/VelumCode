@@ -142,10 +142,12 @@ export default function MemoryPanel({
       },
     );
   };
+  const isStale = (n: MemoryNote) =>
+    n.status === "active" && !n.pinned && n.updated_at > 0 && Date.now() / 1000 - n.updated_at > 90 * 86400;
   const notes =
     view?.notes.filter(
       (n) =>
-        n.status === filter &&
+        (filter === "stale" ? isStale(n) : n.status === filter) &&
         `${n.title} ${n.body} ${n.tags.join(" ")}`
           .toLowerCase()
           .includes(query.toLowerCase()),
@@ -306,7 +308,8 @@ export default function MemoryPanel({
             </label>
             <p>
               The limit includes memory instructions. Unchanged excerpts are
-              reused for up to 8 turns. No embeddings or extra AI calls.
+              reused for up to 8 turns. Recall ranks note chunks locally
+              (SQLite + BM25, optional local Bonsai rerank — no cloud calls).
               Selected notes are sent to the CLI you choose.
             </p>
             <p>
@@ -344,7 +347,7 @@ export default function MemoryPanel({
               role="group"
               aria-label="Note status"
             >
-              {["active", "pending", "archived"].map((value) => (
+              {["active", "pending", "archived", "stale"].map((value) => (
                 <button
                   key={value}
                   type="button"
@@ -355,9 +358,13 @@ export default function MemoryPanel({
                     ? "Review"
                     : value === "active"
                       ? "Saved"
-                      : "Archived"}
+                      : value === "stale"
+                        ? "Stale"
+                        : "Archived"}
                   <span>
-                    {view?.notes.filter((n) => n.status === value).length || 0}
+                    {value === "stale"
+                      ? view?.notes.filter((n) => isStale(n)).length || 0
+                      : view?.notes.filter((n) => n.status === value).length || 0}
                   </span>
                 </button>
               ))}
@@ -397,6 +404,7 @@ export default function MemoryPanel({
                       ? "Shared preference"
                       : "This project"}
                     {n.pinned ? " · Pinned" : ""}
+                    {isStale(n) ? " · Stale — review or archive" : ""}
                   </small>
                 </button>
               ))}
@@ -406,7 +414,9 @@ export default function MemoryPanel({
                     ? "No notes match your search."
                     : filter === "pending"
                       ? "Suggested memories will appear here after a successful turn."
-                      : filter === "archived"
+                      : filter === "stale"
+                        ? "No stale notes. Active notes untouched for 90 days appear here for review."
+                        : filter === "archived"
                         ? "Archived notes stay out of agent context."
                         : "Save a preference, project decision or useful detail. Your next conversation can recall it."}
                 </p>

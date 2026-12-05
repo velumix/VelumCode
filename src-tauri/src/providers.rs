@@ -16,6 +16,7 @@ pub enum Provider {
     Bonsai,
     OpenCode,
     SubQ,
+    MiMo,
 }
 
 impl Provider {
@@ -28,6 +29,7 @@ impl Provider {
             Self::Bonsai => "bonsai",
             Self::OpenCode => "opencode",
             Self::SubQ => "subq",
+            Self::MiMo => "mimo",
         }
     }
     pub fn label(self) -> &'static str {
@@ -39,6 +41,7 @@ impl Provider {
             Self::Bonsai => "Bonsai",
             Self::OpenCode => "OpenCode",
             Self::SubQ => "SubQ",
+            Self::MiMo => "MiMo Code",
         }
     }
     pub fn resolve(self) -> Option<PathBuf> {
@@ -60,6 +63,8 @@ impl Provider {
         }
         paths.push(crate::pty::home_dir().join("Bonsai-2/bin"));
         paths.push(crate::pty::home_dir().join(".local/bin"));
+        // MiMo Code's installer drops `mimo.exe` here without touching PATH.
+        paths.push(crate::pty::home_dir().join(".mimocode/bin"));
         let extensions = if cfg!(windows) {
             vec![".exe", ".cmd", ".bat", ".com", ".ps1", ""]
         } else {
@@ -90,6 +95,9 @@ impl Provider {
         }
         if self == Self::SubQ {
             return "SubQ bridge was not found. Run scripts/install-subq.ps1 from the Velum Code repo, then refresh.".into();
+        }
+        if self == Self::MiMo {
+            return "MiMo Code CLI was not found. Install `mimo` (https://mimo.xiaomi.com), then refresh.".into();
         }
         format!("{} CLI was not found. Install `{}` and sign in using the Terminal view, then try again.", self.label(), self.command())
     }
@@ -123,6 +131,7 @@ pub fn provider_status() -> Vec<Info> {
         Provider::Bonsai,
         Provider::OpenCode,
         Provider::SubQ,
+        Provider::MiMo,
     ]
     .into_iter()
     .map(|id| Info {
@@ -138,6 +147,7 @@ pub fn provider_status() -> Vec<Info> {
             Provider::Bonsai => "http://localhost:8080",
             Provider::OpenCode => "https://opencode.ai/docs",
             Provider::SubQ => "https://console.subq.ai/api-keys",
+            Provider::MiMo => "https://platform.xiaomimimo.com",
         },
     })
     .collect()
@@ -259,6 +269,23 @@ pub fn exec_command(
             }
             if yolo {
                 cmd.arg("--auto");
+            }
+            cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
+        }
+        Provider::MiMo => {
+            // MiMo Code is an OpenCode fork: same `run --format json` stream
+            // and `ses_…` ids, but YOLO is `--dangerously-skip-permissions`
+            // (OpenCode's `--auto` does not exist here).
+            cmd.args(["run", "--format", "json"]);
+            if !options.model.is_empty() {
+                // `-m provider/model` (`xiaomi/...` from `mimo models`).
+                cmd.arg("--model").arg(&options.model);
+            }
+            if !session.is_empty() {
+                cmd.arg("--session").arg(session);
+            }
+            if yolo {
+                cmd.arg("--dangerously-skip-permissions");
             }
             cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
         }
@@ -501,6 +528,57 @@ mod tests {
             .position(|a| a == "--session")
             .expect("--session expected");
         assert_eq!(yolo_args[ses_at + 1], "ses_fixture");
+        std::fs::remove_file(prompt).unwrap();
+    }
+    #[test]
+    fn mimo_builds_run_json_with_model_session_and_yolo() {
+        let prompt =
+            std::env::temp_dir().join(format!("velum-mimo-argv-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&prompt, "probe").unwrap();
+        let workspace = std::env::temp_dir();
+        let opts = crate::provider_models::RunOptions {
+            model: "xiaomi/mimo-v2.6-pro".into(),
+            reasoning: String::new(),
+        };
+        let args_for = |session: &str, yolo: bool| -> Vec<String> {
+            exec_command(
+                Provider::MiMo,
+                Path::new("mimo.exe"),
+                session,
+                &workspace,
+                &prompt,
+                yolo,
+                &opts,
+            )
+            .unwrap()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+        };
+        let std_args = args_for("", false);
+        assert_eq!(&std_args[..3], ["run", "--format", "json"]);
+        let model_at = std_args.iter().position(|a| a == "--model").unwrap();
+        assert_eq!(std_args[model_at + 1], "xiaomi/mimo-v2.6-pro");
+        assert!(!std_args.contains(&"--session".into()));
+        assert!(!std_args.contains(&"--dangerously-skip-permissions".into()));
+        let yolo_args = args_for("ses_mimofixture", true);
+        assert!(yolo_args.contains(&"--dangerously-skip-permissions".into()));
+        assert!(!yolo_args.contains(&"--auto".into()));
+        let ses_at = yolo_args.iter().position(|a| a == "--session").unwrap();
+        assert_eq!(yolo_args[ses_at + 1], "ses_mimofixture");
+        assert!(exec_command(
+            Provider::MiMo,
+            Path::new("mimo.exe"),
+            "",
+            &workspace,
+            &prompt,
+            false,
+            &crate::provider_models::RunOptions {
+                model: "xiaomi/mimo-v2.6-pro".into(),
+                reasoning: "high".into(),
+            },
+        )
+        .is_err());
         std::fs::remove_file(prompt).unwrap();
     }
     #[test]

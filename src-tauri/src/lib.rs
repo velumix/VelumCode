@@ -5,6 +5,7 @@ mod bots;
 mod child_process;
 mod claude_control;
 mod codex_control;
+mod context_pack;
 mod desktop;
 mod events;
 mod github;

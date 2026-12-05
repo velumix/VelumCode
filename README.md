@@ -89,6 +89,7 @@ Prefer building locally? Jump to [Build from source](#build-from-source).
 | **Google Antigravity** | `agy` | [Install Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli), pick Antigravity, and click **Sign in**. |
 | **Muse** | `muse` | Uses your installed Muse CLI session and account. |
 | **OpenCode** | `opencode` | [Install OpenCode](https://opencode.ai/docs) (open-source multi-model CLI); models come from `opencode models`. [Limits tracked](docs/opencode.md#usage-limits-tracked). |
+| **MiMo Code** | `mimo` | Xiaomi's OpenCode-based CLI; sign in with `mimo providers login`. [MiMo guide](docs/mimo.md). |
 | **SubQ** | `subq` (bridge) | API-only provider: install the bridge (`scripts/install-subq.ps1`), choose **SubQ**, and paste an API key from [console.subq.ai](https://console.subq.ai/api-keys). Savant 4M-token chat/reasoning; no file/shell tools. [Guide](docs/subq.md). |
 
 Switching providers opens a dedicated conversation in the same workspace while preserving existing tabs, terminals, and drafts. Selectors load each provider's model catalog and reasoning levels (**Model** + **Reasoning**) and remember your preferences per provider.

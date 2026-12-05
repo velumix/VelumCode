@@ -127,6 +127,9 @@ async function run(argv) {
     model: args.model || "subq-savant-1.4",
     messages,
     stream: true,
+    // Ask for the trailing usage chunk; without it a streamed reply carries
+    // no token counts and Velum's accounting silently records zero.
+    stream_options: { include_usage: true },
     // Savant rejects any temperature other than 1; omit it entirely.
   };
   if (EFFORTS.includes(args.effort)) body.reasoning_effort = args.effort;
@@ -162,14 +165,23 @@ async function run(argv) {
   let full = "";
   let usage = null;
   let finishReason = "stop";
+  let sawDone = false;
+  let streamError = "";
   const decoder = new TextDecoder();
   let buffer = "";
   const handleData = (data) => {
-    if (data === "[DONE]") return;
+    if (data === "[DONE]") {
+      sawDone = true;
+      return;
+    }
     let chunk;
     try {
       chunk = JSON.parse(data);
     } catch {
+      return;
+    }
+    if (chunk.error) {
+      streamError = chunk.error.message || chunk.error.code || "stream error";
       return;
     }
     if (chunk.usage) usage = chunk.usage;
@@ -193,6 +205,14 @@ async function run(argv) {
     }
   }
   if (buffer.trim().startsWith("data:")) handleData(buffer.trim().slice(5).trim());
+
+  // SubQ closes a failed stream without an error event, so a reply that
+  // never reached [DONE] is incomplete: fail it instead of saving a
+  // truncated transcript as if the turn had succeeded.
+  if (streamError) fail(sessionID, streamError);
+  if (!sawDone) {
+    fail(sessionID, "stream ended before the reply completed. Retry the turn.");
+  }
 
   if (!full) {
     fail(sessionID, finishReason === "length"

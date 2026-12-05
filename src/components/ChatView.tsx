@@ -759,7 +759,8 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
   const [workspaceError, setWorkspaceError] = useState("");
   const [workspaceNotice, setWorkspaceNotice] = useState<string | null>(null);
   const [showLatest, setShowLatest] = useState(false);
-  const [memoryUsage,setMemoryUsage]=useState<{titles:string[];bytes:number}|null>(null);
+  const [memoryUsage,setMemoryUsage]=useState<{titles:string[];reasons:string[];bytes:number}|null>(null);
+  const [packUsage,setPackUsage]=useState<{hash:string;bytes:number;files:number;cached:boolean}|null>(null);
   const [usage, setUsage] = useState<UsageSnapshot>({});
   const [limits, setLimits] = useState<RateLimits | null>(null);
   const [interactions, setInteractions] = useState<InteractionSnapshot>(emptyInteractions);
@@ -1222,7 +1223,8 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
         case "turn_metrics": clientMeasurementRef.current.observe(e.measurement as unknown as HostMeasurement); break;
         case "usage": setUsage(previous => mergeUsage(previous, e)); break;
         case "usage_reset": clientMeasurementRef.current.reset(); setUsage({}); setMemoryUsage(null); setProviderProgress(null); break;
-        case "memory_context": setMemoryUsage({titles:Array.isArray(e.titles)?e.titles as string[]:[],bytes:typeof e.bytes==="number"?e.bytes:0}); break;
+        case "memory_context": setMemoryUsage({titles:Array.isArray(e.titles)?e.titles as string[]:[],reasons:Array.isArray(e.reasons)?e.reasons as string[]:[],bytes:typeof e.bytes==="number"?e.bytes:0}); break;
+        case "context_pack": setPackUsage({hash:typeof e.hash==="string"?e.hash:"",bytes:typeof e.bytes==="number"?e.bytes:0,files:typeof e.files==="number"?e.files:0,cached:e.cached===true}); break;
         case "turn_start": {
           clientMeasurementRef.current.start(replaying);
           turnStartRef.current = performance.now();
@@ -2327,7 +2329,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
         )}
       </div>
       <div className="composer-dock">
-      <UsageStrip usage={usage} limits={limits} memory={memoryUsage} provider={provider} running={running} elapsed={elapsed} active={active} />
+      <UsageStrip usage={usage} limits={limits} memory={memoryUsage} contextPack={packUsage} provider={provider} running={running} elapsed={elapsed} active={active} />
       <MessageQueue queue={queue} running={running} onAction={async request => {
         const nativeId = nativeIdRef.current;
         if (!nativeId) throw new Error('Conversation is still starting.');

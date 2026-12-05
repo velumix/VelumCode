@@ -1,6 +1,6 @@
 # Memory v2 design (smarter retrieval, clean-break store)
 
-Status: design only, no implementation yet.
+Status: implemented and default since the Context Pack release. SQLite v2 is on unless `VELUM_MEMORY_V2=0`; slice 2 ships as BM25 + optional local Bonsai rerank (no shipped embedding model), slice 3 ships as near-duplicate merge-to-Review, stale queue, usage feedback and why-recalled. See [Memory](memory.md) and [Project context](project-context.md).
 Decisions locked this round: focus = smarter retrieval; storage = clean break from the Markdown vault; deliverable = this doc.
 
 ## What v1 does today
@@ -98,9 +98,9 @@ Rollback is copying the backup folder back and running the previous app version;
 
 ## Rollout slices
 
-1. (Implemented, behind `VELUM_MEMORY_V2=1`.) SQLite store at `<vault>/.v2/store.db` (rusqlite, bundled) with the v2 record schema, FTS5 candidate retrieval plus BM25 chunk ranking, one-way v1 sync by id with tombstones, v1-compatible framing/budgets/reuse, typed capture path, and one-way Obsidian export to `.v2/exports/`. A leftover slice-1a `store.json` is imported once on first open.
-2. Add local embeddings and hybrid fusion; "why recalled" UI.
-3. Merge suggestions, stale queue, card-linked recall, bot-filter unification.
+1. (Implemented; default on, opt out with `VELUM_MEMORY_V2=0`.) SQLite store at `<vault>/.v2/store.db` (rusqlite, bundled) with the v2 record schema, FTS5 candidate retrieval plus BM25 chunk ranking, one-way v1 sync by id with tombstones, v1-compatible framing/budgets/reuse, typed capture path, and one-way Obsidian export to `.v2/exports/`. A leftover slice-1a `store.json` is imported once on first open.
+2. (Implemented without a shipped embedding model.) BM25 candidates optionally reranked by the local Bonsai fast server (`127.0.0.1:8090`, ~700 ms cap, `VELUM_BONSAI_RERANK=0` disables); unreachable Bonsai keeps the BM25 order at zero cost. "Why recalled" reasons (Pinned / Lesson boost / BM25 chunk / Bonsai rerank) appear in the usage strip and dashboard.
+3. (Implemented, partial.) Near-duplicate captures (token Jaccard > 0.85) route to Review as merge candidates; recalled notes gain `use_count`/`last_used`; active unpinned notes untouched for 90 days appear in Memory → Stale. Card-linked recall and bot-filter unification remain future work.
 
 ## Open questions for the next round
 

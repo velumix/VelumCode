@@ -304,7 +304,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     command: "/swarm",
     label: "Swarm",
     description: "Delegate parallel subtasks across multiple AI providers or Velum Bots",
-    prompt: "Run a multi-provider /swarm for this request: first call `list_swarm_providers` to inspect installed providers (`bonsai-fast`, `bonsai`, `claude`, `codex`, `antigravity`, `muse`, `opencode`) and Velum Bots, publish a plan via `write_todos`, split the work into 2-4 focused slices executed in parallel via `run_swarm`, review the shared `swarm_board`, and synthesize a verified final answer.",
+    prompt: "Run a multi-provider /swarm for this request: first call `list_swarm_providers` to inspect installed providers (`bonsai-fast`, `bonsai`, `claude`, `codex`, `antigravity`, `muse`, `opencode`, `mimo`) and Velum Bots, publish a plan via `write_todos`, split the work into 2-4 focused slices executed in parallel via `run_swarm`, review the shared `swarm_board`, and synthesize a verified final answer.",
     icon: "bot",
   },
   {

@@ -35,7 +35,7 @@ interface Props {
   onClose: () => void;
 }
 
-const PROVIDERS: Provider[] = ["antigravity", "claude", "codex", "bonsai", "muse", "opencode", "subq"];
+const PROVIDERS: Provider[] = ["antigravity", "claude", "codex", "bonsai", "muse", "opencode", "subq", "mimo"];
 
 function baseName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() || path;

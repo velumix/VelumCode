@@ -11,7 +11,7 @@ interface Status {
   providers: { provider: Provider; installed: boolean; registration: string }[];
 }
 const choices: { key: keyof Permissions; label: string; hint: string }[] = [
-  { key: 'enabled', label: 'Connect Velum tools', hint: 'Supply project tools to Muse, Codex, Claude, Antigravity, Bonsai and OpenCode on their next turn. Muse and Antigravity receive one managed MCP entry in their user configuration; the original file is backed up once. Codex, Claude and Bonsai use per-turn configuration; OpenCode runs on its own MCP setup for now.' },
+  { key: 'enabled', label: 'Connect Velum tools', hint: 'Supply project tools to Muse, Codex, Claude, Antigravity, Bonsai, MiMo Code and OpenCode on their next turn. Muse and Antigravity receive one managed MCP entry in their user configuration; the original file is backed up once. Codex, Claude, Bonsai and MiMo Code use per-turn configuration; OpenCode runs on its own MCP setup for now.' },
   { key: 'file_delete', label: 'Delete project files', hint: 'Remove one regular file after checking its content hash. No recursive folders, links or Git metadata.' },
   { key: 'vault_search', label: 'Search saved memory', hint: 'Read active notes in this project and shared memory when the current bot allows sharing, plus its private notes. Pending and archived notes stay excluded.' },
   { key: 'browser', label: 'Headed browser', hint: 'Open a visible Brave/Edge/Chrome window on Velum\'s own profile for navigation, page actions and screenshots. You can watch the AI and take over anytime; it stays open between turns. Requires Node.js 22 or newer.' },

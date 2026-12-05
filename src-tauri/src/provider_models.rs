@@ -45,8 +45,8 @@ impl RunOptions {
                     && !["low", "high", "max"].contains(&self.reasoning.as_str()))
                 || (provider == Provider::Bonsai
                     && !["none", "low", "medium", "xhigh"].contains(&self.reasoning.as_str()))
-                // OpenCode selects depth by model, not by effort flag.
-                || provider == Provider::OpenCode)
+                // OpenCode and MiMo select depth by model, not by effort flag.
+                || matches!(provider, Provider::OpenCode | Provider::MiMo))
         {
             return Err("This provider does not support that reasoning level.".into());
         }
@@ -78,8 +78,8 @@ impl RunOptions {
                 Provider::Antigravity | Provider::Claude | Provider::Bonsai => {
                     ["--effort".into(), self.reasoning.clone()].to_vec()
                 }
-                // Unreachable: validate() rejects OpenCode reasoning.
-                Provider::OpenCode => vec![],
+                // Unreachable: validate() rejects OpenCode/MiMo reasoning.
+                Provider::OpenCode | Provider::MiMo => vec![],
                 Provider::SubQ => ["--effort".into(), self.reasoning.clone()].to_vec(),
             });
         }
@@ -597,11 +597,17 @@ fn discover_bonsai() -> Result<Catalog, String> {
         models,
     })
 }
-/// `opencode models` prints one `provider/model` id per line.
-fn parse_opencode_models(output: &str) -> Vec<Model> {
+/// `opencode models` prints one `provider/model` id per line; `mimo models`
+/// appends ` — window 1.05M, compacts at 944K`, kept as the description.
+fn parse_opencode_models(provider: Provider, output: &str) -> Vec<Model> {
     let mut result: Vec<Model> = vec![];
     for line in output.lines().take(1000) {
-        let id = line.trim();
+        let line = line.trim();
+        let id = line.split_whitespace().next().unwrap_or_default();
+        let description = line[id.len()..]
+            .trim()
+            .trim_start_matches(['—', '-'])
+            .trim();
         if id.is_empty()
             || !id.contains('/')
             || id.starts_with('-')
@@ -609,7 +615,7 @@ fn parse_opencode_models(output: &str) -> Vec<Model> {
                 model: id.into(),
                 reasoning: String::new(),
             })
-            .validate(Provider::OpenCode)
+            .validate(provider)
             .is_err()
         {
             continue;
@@ -620,7 +626,7 @@ fn parse_opencode_models(output: &str) -> Vec<Model> {
         result.push(Model {
             label: id.into(),
             id: id.into(),
-            description: String::new(),
+            description: description.into(),
             efforts: vec![],
             default_effort: String::new(),
             is_default: false,
@@ -629,12 +635,13 @@ fn parse_opencode_models(output: &str) -> Vec<Model> {
     result
 }
 
-fn discover_opencode() -> Result<Catalog, String> {
-    let mut cmd = command(Provider::OpenCode)?;
+fn discover_opencode(provider: Provider) -> Result<Catalog, String> {
+    let label = provider.label();
+    let mut cmd = command(provider)?;
     cmd.arg("models").stdin(Stdio::null());
     let mut process = Process(
         crate::child_process::Child::spawn(&mut cmd)
-            .map_err(|_| "Could not load OpenCode models.")?,
+            .map_err(|_| format!("Could not load {label} models."))?,
     );
     let mut out = process
         .0
@@ -651,31 +658,49 @@ fn discover_opencode() -> Result<Catalog, String> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let output = rx
         .recv_timeout(Duration::from_secs(20))
-        .map_err(|_| "OpenCode took too long to list models. Refresh to try again.")?;
+        .map_err(|_| format!("{label} took too long to list models. Refresh to try again."))?;
     let status = loop {
         if let Some(status) = process
             .0
             .try_wait()
-            .map_err(|_| "OpenCode model discovery stopped.")?
+            .map_err(|_| format!("{label} model discovery stopped."))?
         {
             break status;
         }
         if Instant::now() >= deadline {
-            return Err("OpenCode took too long to list models. Refresh to try again.".into());
+            return Err(format!("{label} took too long to list models. Refresh to try again."));
         }
         std::thread::sleep(Duration::from_millis(20));
     };
     if !status.success() {
-        return Err("Sign in to OpenCode to load available models, then refresh.".into());
+        return Err(format!("Sign in to {label} to load available models, then refresh."));
     }
-    let models = parse_opencode_models(&output);
+    let models = parse_opencode_models(provider, &output);
+    let notice = if models.is_empty() {
+        Some("The CLI returned no selectable models. Refresh or enter a model ID.".into())
+    } else if provider == Provider::MiMo && !mimo_signed_in() {
+        // `mimo models` lists models without credentials; turns then 401.
+        Some("No saved MiMo Code credentials. Run `mimo providers login` in the Terminal view, then refresh.".into())
+    } else {
+        None
+    };
     Ok(Catalog {
         defaults: resolve_defaults(&models, RunOptions::default()),
-        notice: models
-            .is_empty()
-            .then(|| "The CLI returned no selectable models. Refresh or enter a model ID.".into()),
+        notice,
         models,
     })
+}
+
+/// MiMo Code (like OpenCode) keeps logins in `<XDG data>/mimocode/auth.json`.
+fn mimo_signed_in() -> bool {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::pty::home_dir().join(".local/share"));
+    std::fs::read(data.join("mimocode/auth.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|value| value.as_object().map(|o| !o.is_empty()))
+        .unwrap_or(false)
 }
 
 /// SubQ's catalog is static: Savant is the only chat model family, and the
@@ -713,8 +738,8 @@ fn discover(provider: Provider) -> Result<Catalog, String> {
     if provider == Provider::SubQ {
         return discover_subq();
     }
-    if provider == Provider::OpenCode {
-        return discover_opencode();
+    if matches!(provider, Provider::OpenCode | Provider::MiMo) {
+        return discover_opencode(provider);
     }
     if provider == Provider::Bonsai {
         return discover_bonsai();
@@ -1140,6 +1165,7 @@ mod tests {
     #[test]
     fn opencode_models_parse_and_reasoning_is_rejected() {
         let models = parse_opencode_models(
+            Provider::OpenCode,
             "opencode/big-pickle\nopencode/claude-sonnet-4-5\n\nnot-a-model\nopencode/big-pickle\n--bad\n",
         );
         assert_eq!(models.len(), 2);
@@ -1160,6 +1186,26 @@ mod tests {
         let defaults = resolve_defaults(&models, RunOptions::default());
         assert_eq!(defaults.model, "opencode/big-pickle");
         assert!(defaults.reasoning.is_empty());
+    }
+    #[test]
+    fn mimo_models_strip_window_suffix_and_reject_reasoning() {
+        // Real `mimo models` output (MiMo Code 0.1.18).
+        let models = parse_opencode_models(
+            Provider::MiMo,
+            "xiaomi/mimo-v2.6-flash — window 1.05M, compacts at 944K
+xiaomi/mimo-v2.6-pro — window 1.05M, compacts at 944K
+
+",
+        );
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "xiaomi/mimo-v2.6-flash");
+        assert_eq!(models[1].description, "window 1.05M, compacts at 944K");
+        assert!(RunOptions {
+            model: "xiaomi/mimo-v2.6-pro".into(),
+            reasoning: "high".into()
+        }
+        .validate(Provider::MiMo)
+        .is_err());
     }
     #[test]
     fn antigravity_groups_only_returned_effort_variants() {

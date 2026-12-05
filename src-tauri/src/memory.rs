@@ -130,8 +130,21 @@ impl Note {
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Usage {
     pub titles: Vec<String>,
+    #[serde(default)]
+    pub reasons: Vec<String>,
     pub bytes: usize,
     pub budget_bytes: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct RankedNote {
+    pub id: String,
+    pub title: String,
+    pub tags: Vec<String>,
+    pub scope: Scope,
+    pub excerpt: String,
+    pub score: f64,
+    pub reason: String,
 }
 #[derive(Default, Clone)]
 pub struct Session {
@@ -221,7 +234,7 @@ impl Store {
         }
     }
     fn v2_active(&self) -> bool {
-        crate::memory_v2::enabled() || self.v2.forced()
+        !self.v2.disabled() && (crate::memory_v2::enabled() || self.v2.forced())
     }
     pub fn root(&self) -> &Path {
         &self.root
@@ -615,10 +628,12 @@ impl Store {
                 .then(an.meta.id.cmp(&bn.meta.id))
         });
         let mut titles = vec![];
-        for (_, note) in ranked {
+        let mut reasons = vec![];
+        for (score, note) in ranked {
             if titles.len() >= 4 {
                 break;
             }
+            let _ = score;
             if session
                 .seen
                 .get(&note.meta.id)
@@ -643,6 +658,7 @@ impl Store {
             context.push_str(excerpt);
             context.push('\n');
             titles.push(note.meta.title.clone());
+            reasons.push(if note.meta.pinned { "Pinned · keyword match".into() } else { "Keyword match".into() });
             session
                 .seen
                 .insert(note.meta.id.clone(), (note.revision.clone(), session.turn));
@@ -663,8 +679,12 @@ impl Store {
             titles.clear();
             *session = previous;
         }
+        if prefix.is_empty() {
+            reasons.clear();
+        }
         let usage = Usage {
             titles,
+            reasons,
             bytes: prefix.len(),
             budget_bytes: settings.budget_bytes,
         };
@@ -677,6 +697,59 @@ impl Store {
             usage,
             settings.capture,
         ))
+    }
+
+    /// Ranked search for the `vault_search` tool: same scoring as turn-time
+    /// recall, but on demand and with excerpts + reasons instead of raw bodies.
+    pub fn ranked_notes(
+        &self,
+        workspace: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RankedNote>, String> {
+        let _guard = self.lock.lock().map_err(|_| "Memory is busy.")?;
+        if self.v2_active() {
+            let (notes, _) = self.notes(workspace)?;
+            self.v2.sync_from_v1(workspace, &notes)?;
+            if self.v2.has_records(workspace)? {
+                return self.v2.ranked_notes(workspace, query, limit);
+            }
+        }
+        let (notes, _) = self.notes(workspace)?;
+        let words = terms(query);
+        let mut scored: Vec<(usize, &Note)> = notes
+            .iter()
+            .filter(|n| n.meta.status == Status::Active)
+            .filter_map(|n| {
+                let title = terms(&format!("{} {}", n.meta.title, n.meta.tags.join(" ")));
+                let body = terms(&n.body);
+                let score = words.intersection(&title).count() * 6
+                    + words.intersection(&body).count()
+                    + if n.meta.pinned { 12 } else { 0 };
+                (score > 0 || query.trim().is_empty()).then_some((score, n))
+            })
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.meta.updated_at.cmp(&a.1.meta.updated_at)));
+        Ok(scored
+            .into_iter()
+            .take(limit.clamp(1, 8))
+            .map(|(score, n)| {
+                let paragraph = n
+                    .body
+                    .split("\n\n")
+                    .max_by_key(|p| terms(p).intersection(&words).count())
+                    .unwrap_or(&n.body);
+                RankedNote {
+                    id: n.meta.id.clone(),
+                    title: n.meta.title.clone(),
+                    tags: n.meta.tags.clone(),
+                    scope: n.meta.scope,
+                    excerpt: cut(paragraph, 1_200).to_string(),
+                    score: score as f64,
+                    reason: if n.meta.pinned { "Pinned · keyword match".into() } else { "Keyword match".into() },
+                }
+            })
+            .collect())
     }
     pub fn capture(
         &self,
@@ -1026,6 +1099,9 @@ mod tests {
                 std::env::temp_dir().join(format!("velum-memory-test-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&root).unwrap();
             let v2 = crate::memory_v2::Store2::at(&root);
+            // These tests exercise the v1 Markdown contract; v2 has its own
+            // test module. Opt out explicitly now that v2 is the default.
+            v2.set_force_off(true);
             Self(Store {
                 root,
                 lock: Mutex::new(()),

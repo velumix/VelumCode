@@ -74,6 +74,12 @@ const BUILTIN_TARGETS: BuiltinTarget[] = [
     detail: "Open-source multi-model CLI worker (opencode)",
     requiresProvider: "opencode",
   },
+  {
+    id: "mimo",
+    label: "MiMo Code",
+    detail: "Xiaomi MiMo 1M-context CLI worker (mimo)",
+    requiresProvider: "mimo",
+  },
 ];
 
 export default function SwarmPicker({

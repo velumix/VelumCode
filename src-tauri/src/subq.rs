@@ -91,6 +91,26 @@ fn valid_key(key: &str) -> Result<String, String> {
     Ok(key.to_string())
 }
 
+#[derive(Debug, PartialEq)]
+enum ProbeOutcome {
+    Valid,
+    Invalid,
+    Retry(u16),
+}
+
+/// `GET /models` is public (it answers 200 with no key at all), so it cannot
+/// verify anything. SubQ checks auth before body validation, and a body with
+/// `temperature: 2` is rejected with 400 before anything is generated or
+/// billed — so that probe separates a live key (400/2xx) from a dead one
+/// (401) at zero cost.
+fn classify_probe(status: u16) -> ProbeOutcome {
+    match status {
+        401 => ProbeOutcome::Invalid,
+        400 | 402 | 200..=299 => ProbeOutcome::Valid,
+        other => ProbeOutcome::Retry(other),
+    }
+}
+
 fn verify_key(key: &str) -> Result<Vec<String>, String> {
     let base = std::env::var("SUBQ_BASE_URL")
         .unwrap_or_else(|_| "https://api.subq.ai/v1".into())
@@ -100,6 +120,34 @@ fn verify_key(key: &str) -> Result<Vec<String>, String> {
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|_| "Could not start the SubQ key check.".to_string())?;
+    let probe = client
+        .post(format!("{base}/chat/completions"))
+        .bearer_auth(key)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(
+            serde_json::json!({
+                "model": "subq-savant-1.4",
+                "messages": [{"role": "user", "content": "key check"}],
+                "temperature": 2,
+            })
+            .to_string(),
+        )
+        .send()
+        .map_err(|_| {
+            "Could not reach api.subq.ai to verify the key. Check your connection, then try again."
+                .to_string()
+        })?;
+    match classify_probe(probe.status().as_u16()) {
+        ProbeOutcome::Invalid => {
+            return Err("SubQ rejected that key (401). Copy a current key from console.subq.ai/api-keys.".into());
+        }
+        ProbeOutcome::Retry(status) => {
+            return Err(format!(
+                "SubQ key check returned HTTP {status}. Try again in a moment."
+            ));
+        }
+        ProbeOutcome::Valid => {}
+    }
     let response = client
         .get(format!("{base}/models"))
         .bearer_auth(key)
@@ -108,9 +156,6 @@ fn verify_key(key: &str) -> Result<Vec<String>, String> {
             "Could not reach api.subq.ai to verify the key. Check your connection, then try again."
                 .to_string()
         })?;
-    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err("SubQ rejected that key (401). Copy a current key from console.subq.ai/api-keys.".into());
-    }
     if !response.status().is_success() {
         return Err(format!(
             "SubQ key check returned HTTP {}. Try again in a moment.",
@@ -166,6 +211,14 @@ pub fn subq_key_clear(state: State<'_, SubqStore>) -> Result<KeyStatus, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probe_classification_separates_live_and_dead_keys() {
+        assert_eq!(classify_probe(401), ProbeOutcome::Invalid);
+        assert_eq!(classify_probe(400), ProbeOutcome::Valid);
+        assert_eq!(classify_probe(200), ProbeOutcome::Valid);
+        assert_eq!(classify_probe(503), ProbeOutcome::Retry(503));
+    }
 
     #[test]
     fn key_validation_rejects_spaces_and_quotes() {
