@@ -39,7 +39,7 @@ I'm **[Velumix](https://github.com/velumix)**, and I built VelumCode because ter
 
 | Capability | What you get |
 | :-- | :-- |
-| **Six native providers** | Run **Claude Code**, **Bonsai 2 (Local GPU)**, **OpenAI Codex**, **Google Antigravity**, **Muse**, and **OpenCode** in parallel tabs with separate sessions and drafts. [Provider guide](#providers). |
+| **Seven native providers** | Run **Claude Code**, **Bonsai 2 (Local GPU)**, **OpenAI Codex**, **Google Antigravity**, **Muse**, **OpenCode**, and **SubQ** (API-only, via bridge) in parallel tabs with separate sessions and drafts. [Provider guide](#providers). |
 | **Multi-provider `/swarm`** | Delegate sub-tasks (`delegate_task`) or fan out 2–6 concurrent workers (`run_swarm`) across `bonsai-fast` (`:8090`), `bonsai` (`:8080`), `claude`, `codex`, `antigravity`, `muse`, `opencode`, and enabled Velum Bots directly from the composer **Swarm** picker. [Swarm guide](docs/swarm.md). |
 | **Local GPU intelligence (`Bonsai 2`)** | Dual-server GPU architecture pairing `Bonsai-2-27B` (`:8080` reasoning/vision) with `Bonsai-2-4B` (`:8090` ~150 tok/s swarm worker) and a 15-tool local MCP server (`:8081`). [Bonsai guide](docs/bonsai.md). |
 | **Interactive studio chat** | Theme-adaptive syntax highlighting, code actions (`Wrap`, `Insert`, `Run`, `Copy`), GitHub callouts, clickable file chips opening Split Diff, photo attachments with lightbox zoom, inline prompt **Edit & Resend**, **Retry**, and **Quick Follow-ups**. [Conversation guide](docs/conversation-experience.md). |
@@ -89,6 +89,7 @@ Prefer building locally? Jump to [Build from source](#build-from-source).
 | **Google Antigravity** | `agy` | [Install Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli), pick Antigravity, and click **Sign in**. |
 | **Muse** | `muse` | Uses your installed Muse CLI session and account. |
 | **OpenCode** | `opencode` | [Install OpenCode](https://opencode.ai/docs) (open-source multi-model CLI); models come from `opencode models`. [Limits tracked](docs/opencode.md#usage-limits-tracked). |
+| **SubQ** | `subq` (bridge) | API-only provider: install the bridge (`scripts/install-subq.ps1`), choose **SubQ**, and paste an API key from [console.subq.ai](https://console.subq.ai/api-keys). Savant 4M-token chat/reasoning; no file/shell tools. [Guide](docs/subq.md). |
 
 Switching providers opens a dedicated conversation in the same workspace while preserving existing tabs, terminals, and drafts. Selectors load each provider's model catalog and reasoning levels (**Model** + **Reasoning**) and remember your preferences per provider.
 

@@ -361,7 +361,7 @@ impl Stream {
             Provider::Codex => self.codex(value),
             Provider::Claude => self.claude(value),
             Provider::Antigravity | Provider::Bonsai => self.antigravity(value),
-            Provider::OpenCode => self.opencode(value),
+            Provider::OpenCode | Provider::SubQ => self.opencode(value),
             Provider::Muse => self.muse.fold_line(&value.to_string()),
         }
     }

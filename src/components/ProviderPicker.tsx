@@ -6,6 +6,7 @@ import ModelControls from "./ModelControls";
 import ProviderLimits from "./ProviderLimits";
 import AntigravityLogin from "./AntigravityLogin";
 import ClaudeLogin, { type ClaudeAuthStatus } from "./ClaudeLogin";
+import SubQLogin, { type SubQKeyStatus } from "./SubQLogin";
 import Icon from './Icon';
 import './ConversationExperience.css';
 interface Info { id: Provider; installed: boolean; setup_url: string }
@@ -40,6 +41,8 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
   const [showLimits, setShowLimits] = useState(false);
   const [modelsKey, setModelsKey] = useState(0);
   const [claudeAuth, setClaudeAuth] = useState<ClaudeAuthStatus | null>(null);
+  const [subqKey, setSubqKey] = useState<SubQKeyStatus | null>(null);
+  const [showSubqKey, setShowSubqKey] = useState(false);
   const initialMount = useRef(true);
   const lastFailureRef = useRef(failure);
   useEffect(() => {
@@ -77,6 +80,14 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     return () => { live = false; };
   }, [value, current?.installed, warmupKey]);
   useEffect(() => {
+    if (value !== "subq") { setSubqKey(null); return; }
+    let live = true;
+    void invoke<SubQKeyStatus>("subq_key_status")
+      .then((status) => { if (live) setSubqKey(status); })
+      .catch(() => { if (live) setSubqKey(null); });
+    return () => { live = false; };
+  }, [value, warmupKey]);
+  useEffect(() => {
     if (value !== "claude" || !current?.installed) { setClaudeAuth(null); return; }
     let live = true;
     void invoke<ClaudeAuthStatus>("claude_auth_status")
@@ -90,7 +101,7 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     <div className="provider-field">
       <label htmlFor="provider-choice">AI provider</label>
       <select id="provider-choice" value={value} onChange={(event) => onChange(event.target.value as Provider)} title="Choosing a different provider opens a new conversation">
-        {Object.entries(providerNames).map(([id, name]) => <option key={id} value={id}>{name}{id === "codex" ? " · ChatGPT" : id === "bonsai" ? " · Local GPU" : id === "opencode" ? " · Open weights" : ""}</option>)}
+        {Object.entries(providerNames).map(([id, name]) => <option key={id} value={id}>{name}{id === "codex" ? " · ChatGPT" : id === "bonsai" ? " · Local GPU" : id === "opencode" ? " · Open weights" : id === "subq" ? " · 4M context API" : ""}</option>)}
       </select>
     </div>
     <ModelControls provider={value} options={options} onChange={onOptionsChange} disabled={disabled} refreshKey={modelsKey} load={(provider, refresh) => invoke<ModelCatalog>("provider_models", { provider, refresh })} onSummary={(model,reasoning)=>setDisplay(previous=>previous.model===model&&previous.reasoning===reasoning?previous:{model,reasoning})} onRefresh={() => { warmupCache.delete(value); setWarmupKey(key => key + 1); void refresh(); }} refreshLabel="Refresh providers and models">
@@ -100,10 +111,12 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     {current?.installed && warming && <span className="provider-terminal-note">Checking {providerNames[value]} CLI…</span>}
     {current?.installed && !warming && warm?.installed && warm.version && <span className="provider-terminal-note">{providerNames[value]} CLI ready · {warm.version}{warm.catalog_models > 0 && ` · ${warm.catalog_models} models`}</span>}
     {value === "claude" && current?.installed && claudeAuth && <span className={claudeAuth.loggedIn ? "provider-terminal-note" : "provider-note"}>{claudeAuth.loggedIn ? `Claude signed in${claudeAuth.email ? ` · ${claudeAuth.email}` : claudeAuth.subscriptionType ? ` · ${claudeAuth.subscriptionType}` : claudeAuth.authMethod ? ` · ${claudeAuth.authMethod}` : ""}` : "Claude sign-in required"}</span>}
+    {value === "subq" && current?.installed && subqKey && <span className={subqKey.configured ? "provider-terminal-note" : "provider-note"}>{subqKey.configured ? `SubQ API key saved${subqKey.source === "env" ? " · from SUBQ_API_KEY" : ""} · chat only, no file/shell tools` : "SubQ API key required — add it to start chatting"}</span>}
     {current?.installed && !warming && warm && (!warm.installed || !warm.version) && <span className="provider-note">{providerNames[value]} CLI did not respond — check the Terminal view, then refresh.</span>}
     <div className="provider-actions">
       {current && !current.installed && <button className="status-btn" onClick={() => void openUrl(current.setup_url).catch((error) => setError(String(error)))}>Setup</button>}
       {(value === "antigravity" || value === "claude") && current?.installed && <button className="status-btn" onClick={() => setSignIn(true)}>{value === "claude" && claudeAuth?.loggedIn ? "Claude auth" : "Sign in"}</button>}
+      {value === "subq" && current?.installed && <button className="status-btn" onClick={() => setShowSubqKey(true)}>{subqKey?.configured ? "SubQ key" : "Add SubQ API key"}</button>}
       <button className="status-btn" onClick={() => setShowLimits(true)}>Limits</button>
       {actions}
     </div>
@@ -113,5 +126,6 @@ export default function ProviderPicker({ value, onChange, failure, options, onOp
     {signIn && (value === "claude"
       ? <ClaudeLogin onAuthChanged={(next) => setClaudeAuth(next)} onClose={() => { setSignIn(false); warmupCache.delete("claude"); setWarmupKey((n) => n + 1); setModelsKey((n) => n + 1); }} />
       : <AntigravityLogin onClose={() => { setSignIn(false); setModelsKey((n) => n + 1); }} />)}
+    {showSubqKey && <SubQLogin onKeyChanged={(next) => setSubqKey(next)} onClose={() => { setShowSubqKey(false); setModelsKey((n) => n + 1); }} />}
   </div>;
 }

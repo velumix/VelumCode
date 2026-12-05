@@ -27,8 +27,8 @@ A due date is a calendar-day target, not a reminder time or a different cron sch
 
 ## Recover deleted tasks
 
-Deleting a card moves it to **Trash** and removes its scheduled job. Trash holds the 50 most recent deleted cards for up to 30 days; older entries expire when the board is next loaded and are removed from its file on the next save. **Restore task** keeps its status, details, owner, due date, prerequisites, and last summary, but switches automatic work off and clears the previous run link. Re-enable automatic work explicitly if needed. A removed bot must be replaced before its task can run.
+Deleting a card — or using **Clear done** / **Clear all** from the board toolbar — moves cards to **Trash** and removes their scheduled jobs. Trash holds the 50 most recent deleted cards for up to 30 days; older entries expire when the board is next loaded and are removed from its file on the next save. **Restore task** keeps its status, details, owner, due date, prerequisites, and last summary, but switches automatic work off and clears the previous run link. Re-enable automatic work explicitly if needed. A removed bot must be replaced before its task can run.
 
-Deleting a prerequisite does not silently remove the dependency. Restore it from Trash or uncheck the missing prerequisite in the dependent card. Permanent deletion requires a second confirmation and cannot be undone. View-only phones can inspect Trash but cannot restore or delete anything.
+Deleting a prerequisite does not silently remove the dependency. Restore it from Trash or uncheck the missing prerequisite in the dependent card. Permanent deletion (per card or via **Empty trash**) requires a second confirmation and cannot be undone. View-only phones can inspect Trash but cannot restore or delete anything.
 
 Boards remain local; they do not sync through GitHub. Assigning a bot creates a persistent schedule, and bot chats receive a bounded board snapshot when they run. See [bots and scheduled work](bots.md) for permissions, handoffs, context limits, and review behavior. Opening or organizing a board makes no AI requests.

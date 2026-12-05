@@ -15,6 +15,7 @@ pub enum Provider {
     Antigravity,
     Bonsai,
     OpenCode,
+    SubQ,
 }
 
 impl Provider {
@@ -26,6 +27,7 @@ impl Provider {
             Self::Antigravity => "agy",
             Self::Bonsai => "bonsai",
             Self::OpenCode => "opencode",
+            Self::SubQ => "subq",
         }
     }
     pub fn label(self) -> &'static str {
@@ -36,6 +38,7 @@ impl Provider {
             Self::Antigravity => "Antigravity",
             Self::Bonsai => "Bonsai",
             Self::OpenCode => "OpenCode",
+            Self::SubQ => "SubQ",
         }
     }
     pub fn resolve(self) -> Option<PathBuf> {
@@ -85,6 +88,9 @@ impl Provider {
         if self == Self::OpenCode {
             return "OpenCode CLI was not found. Install `opencode` (https://opencode.ai/docs), then refresh.".into();
         }
+        if self == Self::SubQ {
+            return "SubQ bridge was not found. Run scripts/install-subq.ps1 from the Velum Code repo, then refresh.".into();
+        }
         format!("{} CLI was not found. Install `{}` and sign in using the Terminal view, then try again.", self.label(), self.command())
     }
     pub fn input(self, prompt: &str) -> String {
@@ -116,6 +122,7 @@ pub fn provider_status() -> Vec<Info> {
         Provider::Antigravity,
         Provider::Bonsai,
         Provider::OpenCode,
+        Provider::SubQ,
     ]
     .into_iter()
     .map(|id| Info {
@@ -130,6 +137,7 @@ pub fn provider_status() -> Vec<Info> {
             Provider::Antigravity => "https://antigravity.google/docs/getting-started?tab=cli",
             Provider::Bonsai => "http://localhost:8080",
             Provider::OpenCode => "https://opencode.ai/docs",
+            Provider::SubQ => "https://console.subq.ai/api-keys",
         },
     })
     .collect()
@@ -251,6 +259,29 @@ pub fn exec_command(
             }
             if yolo {
                 cmd.arg("--auto");
+            }
+            cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
+        }
+        Provider::SubQ => {
+            // The bridge (`subq run --format json`, prompt on stdin) calls
+            // SubQ's API and emits OpenCode-shaped events. It has no tools
+            // of its own, so YOLO changes nothing. The key reaches only
+            // this process, via env, never argv or logs.
+            cmd.args(["run", "--format", "json"]);
+            if !options.model.is_empty() {
+                cmd.arg("--model").arg(&options.model);
+            }
+            if !options.reasoning.is_empty() {
+                cmd.arg("--effort").arg(&options.reasoning);
+            }
+            if !session.is_empty() {
+                cmd.arg("--session").arg(session);
+            }
+            if let Some(key) = crate::subq::effective_key() {
+                cmd.env("SUBQ_API_KEY", key);
+            }
+            if let Some(file) = crate::subq::key_file() {
+                cmd.env("VELUM_SUBQ_KEY_FILE", file);
             }
             cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
         }
@@ -470,6 +501,53 @@ mod tests {
             .position(|a| a == "--session")
             .expect("--session expected");
         assert_eq!(yolo_args[ses_at + 1], "ses_fixture");
+        std::fs::remove_file(prompt).unwrap();
+    }
+    #[test]
+    fn subq_builds_run_json_with_model_effort_and_session() {
+        let prompt =
+            std::env::temp_dir().join(format!("velum-subq-argv-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&prompt, "probe").unwrap();
+        let workspace = std::env::temp_dir();
+        let opts = crate::provider_models::RunOptions {
+            model: "subq-savant-1.4".into(),
+            reasoning: "high".into(),
+        };
+        let cmd = exec_command(
+            Provider::SubQ,
+            Path::new("subq.ps1"),
+            "ses_subqfixture",
+            &workspace,
+            &prompt,
+            true,
+            &opts,
+        )
+        .unwrap();
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        // Windows wraps .ps1 shims as `powershell -File <path>`; the bridge
+        // args follow the script path.
+        let run_at = args.iter().position(|a| a == "run").expect("run expected");
+        assert_eq!(args[run_at + 1], "--format");
+        assert_eq!(args[run_at + 2], "json");
+        let model_at = args.iter().position(|a| a == "--model").expect("--model");
+        assert_eq!(args[model_at + 1], "subq-savant-1.4");
+        let effort_at = args
+            .iter()
+            .position(|a| a == "--effort")
+            .expect("--effort");
+        assert_eq!(args[effort_at + 1], "high");
+        let ses_at = args
+            .iter()
+            .position(|a| a == "--session")
+            .expect("--session");
+        assert_eq!(args[ses_at + 1], "ses_subqfixture");
+        assert!(!args.contains(&"--auto".into()));
+        assert!(args
+            .iter()
+            .all(|a| !a.to_ascii_lowercase().contains("api_key")));
         std::fs::remove_file(prompt).unwrap();
     }
 }

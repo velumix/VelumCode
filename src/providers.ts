@@ -1,5 +1,5 @@
-export type Provider = "muse" | "codex" | "claude" | "antigravity" | "bonsai" | "opencode";
-export const providerNames: Record<Provider, string> = { muse: "Muse", codex: "Codex", claude: "Claude", antigravity: "Antigravity", bonsai: "Bonsai", opencode: "OpenCode" };
+export type Provider = "muse" | "codex" | "claude" | "antigravity" | "bonsai" | "opencode" | "subq";
+export const providerNames: Record<Provider, string> = { muse: "Muse", codex: "Codex", claude: "Claude", antigravity: "Antigravity", bonsai: "Bonsai", opencode: "OpenCode", subq: "SubQ" };
 export interface RunOptions { model: string; reasoning: string }
 export const defaultOptions: RunOptions = { model: "", reasoning: "" };
 export interface ModelInfo { id: string; label: string; description: string; efforts: string[]; default_effort: string; is_default?: boolean }
@@ -18,6 +18,6 @@ export function saveOptions(provider: Provider, options: RunOptions) {
   try { localStorage.setItem(`velum-options-${provider}`, JSON.stringify(options)); } catch { /* Preferences are optional. */ }
 }
 export function preferredProvider(): Provider {
-  try { const value = localStorage.getItem("velum-provider"); if (value === "codex" || value === "claude" || value === "antigravity" || value === "bonsai") return value; } catch { /* Storage is optional. */ }
+  try { const value = localStorage.getItem("velum-provider"); if (value === "codex" || value === "claude" || value === "antigravity" || value === "bonsai" || value === "subq") return value; } catch { /* Storage is optional. */ }
   return "muse";
 }

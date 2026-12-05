@@ -20,6 +20,7 @@ const CAPS: Record<Provider, string> = {
   antigravity: "Context-window capped. Headless denials surface as failed turns with the reason.",
   bonsai: "Local GPU: bounded by the <8GB KV-cache profile and server memory. No account cap.",
   opencode: "Free models run on a rolling limit (HTTP 429 + retry hint in turn errors). Go is $10/mo and Go Plus $40/mo with per-model dollar caps (5-hour 20%, weekly 50%). Usage so far is below.",
+  subq: "Pay-as-you-go API balance (Savant: $0.10 in / $0.50 out per 1M tokens, 4M-token context). No plan windows; a low balance surfaces as an HTTP 402 turn error.",
 };
 
 function storedLimits(provider: Provider): RateLimits | null {
@@ -63,7 +64,7 @@ export default function ProviderLimits({ onClose }: { onClose: () => void }) {
   }, []);
 
   const installed = new Map(status.map(entry => [entry.id, entry.installed]));
-  const order: Provider[] = ["muse", "codex", "claude", "antigravity", "bonsai", "opencode"];
+  const order: Provider[] = ["muse", "codex", "claude", "antigravity", "bonsai", "opencode", "subq"];
 
   return <div className="limits-overlay" onClick={onClose}>
     <div className="limits-dialog" role="dialog" aria-label="Provider limits" onClick={(event) => event.stopPropagation()}>

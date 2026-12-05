@@ -49,6 +49,9 @@ export default function KanbanPanel({
   const [purging, setPurging] = useState("");
   const [today, setToday] = useState(localDate);
   const [discard, setDiscard] = useState(false);
+  const [clearConfirm, setClearConfirm] = useState<"" | "done" | "all" | "trash">(
+    "",
+  );
   const panel = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const requestRef = useRef(request);
@@ -83,6 +86,55 @@ export default function KanbanPanel({
       setBoard(await requestRef.current(q));
       done?.();
     } catch (e) {
+      setError(String(e));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const bulkDelete = async (ids: string[]) => {
+    if (readOnly || inFlight.current || !board) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    let current = board;
+    try {
+      for (const id of ids) {
+        current = await requestRef.current({
+          action: "delete",
+          revision: current.revision,
+          id,
+        });
+      }
+      setBoard(current);
+      setClearConfirm("");
+    } catch (e) {
+      if (current !== board) setBoard(current);
+      setError(String(e));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+  const emptyTrash = async () => {
+    if (readOnly || inFlight.current || !board) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    let current = board;
+    try {
+      for (const entry of [...(board.trash || [])]) {
+        current = await requestRef.current({
+          action: "purge",
+          revision: current.revision,
+          id: entry.card.id,
+        });
+      }
+      setBoard(current);
+      setPurging("");
+      setClearConfirm("");
+    } catch (e) {
+      if (current !== board) setBoard(current);
       setError(String(e));
     } finally {
       inFlight.current = false;
@@ -555,40 +607,144 @@ export default function KanbanPanel({
                   done{readOnly ? " · View only" : " · Saved on your desktop"}
                 </span>
               </div>
-              <input
-                aria-label="Search tasks"
-                type="search"
-                placeholder="Search tasks…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
+              <div className="kanban-tools-main">
+                <input
+                  aria-label="Search tasks"
+                  type="search"
+                  placeholder="Search tasks…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {!readOnly && (
+                  <>
+                    <button
+                      className="kanban-clear-btn"
+                      disabled={
+                        busy ||
+                        !(board?.cards.some((c) => c.column === "done") || false)
+                      }
+                      onClick={() => setClearConfirm("done")}
+                    >
+                      Clear done
+                    </button>
+                    <button
+                      className="kanban-clear-btn danger"
+                      disabled={busy || !(board?.cards.length || 0)}
+                      onClick={() => setClearConfirm("all")}
+                    >
+                      Clear all
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+            {clearConfirm === "done" && board && (() => {
+              const doneCount = board.cards.filter((c) => c.column === "done").length;
+              return (
+              <div className="kanban-discard" role="alert">
+                <span>
+                  Move {doneCount} Done {doneCount === 1 ? "task" : "tasks"} to
+                  Trash? You can restore them for 30 days.
+                </span>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void bulkDelete(
+                      board.cards
+                        .filter((c) => c.column === "done")
+                        .map((c) => c.id),
+                    )
+                  }
+                >
+                  Move Done to Trash
+                </button>
+                <button onClick={() => setClearConfirm("")}>Keep tasks</button>
+              </div>
+              );
+            })()}
+            {clearConfirm === "all" && board && (
+              <div className="kanban-discard danger" role="alert">
+                <span>
+                  Move all {board.cards.length}{" "}
+                  {board.cards.length === 1 ? "task" : "tasks"} to Trash? You
+                  can restore them for 30 days, up to the 50 most recent.
+                </span>
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void bulkDelete(board.cards.map((c) => c.id))
+                  }
+                >
+                  Move all to Trash
+                </button>
+                <button onClick={() => setClearConfirm("")}>Keep tasks</button>
+              </div>
+            )}
             <nav className="kanban-views" aria-label="Task views">
               <button
                 aria-pressed={view === "board"}
-                onClick={() => setView("board")}
+                onClick={() => {
+                  setView("board");
+                  setClearConfirm("");
+                }}
               >
                 Board
               </button>
               <button
                 aria-pressed={view === "attention"}
-                onClick={() => setView("attention")}
+                onClick={() => {
+                  setView("attention");
+                  setClearConfirm("");
+                }}
               >
                 Needs attention <span>{attentionCount}</span>
               </button>
               <button
                 aria-pressed={view === "trash"}
-                onClick={() => setView("trash")}
+                onClick={() => {
+                  setView("trash");
+                  setClearConfirm("");
+                }}
               >
                 Trash <span>{board?.trash?.length || 0}</span>
               </button>
             </nav>
             {view === "trash" ? (
               <div className="kanban-trash" aria-busy={busy}>
-                <p>
-                  Deleted tasks stay here for 30 days, up to the 50 most recent.
-                  Restoring keeps their details and turns automatic work off.
-                </p>
+                <div className="kanban-trash-head">
+                  <p>
+                    Deleted tasks stay here for 30 days, up to the 50 most
+                    recent. Restoring keeps their details and turns automatic
+                    work off.
+                  </p>
+                  {!readOnly && !!(board?.trash?.length || 0) && (
+                    <button
+                      className="kanban-clear-btn danger"
+                      disabled={busy}
+                      onClick={() => {
+                        setPurging("");
+                        setClearConfirm("trash");
+                      }}
+                    >
+                      Empty trash
+                    </button>
+                  )}
+                </div>
+                {clearConfirm === "trash" && board && (
+                  <div className="kanban-discard danger" role="alert">
+                    <span>
+                      Permanently delete all {board.trash?.length || 0} trashed{" "}
+                      {(board.trash?.length || 0) === 1 ? "task" : "tasks"}?
+                      This cannot be undone.
+                    </span>
+                    <button disabled={busy} onClick={() => void emptyTrash()}>
+                      Confirm empty trash
+                    </button>
+                    <button onClick={() => setClearConfirm("")}>
+                      Keep in Trash
+                    </button>
+                  </div>
+                )}
                 {(board?.trash || [])
                   .filter((entry) =>
                     `${entry.card.title} ${entry.card.description}`
@@ -621,7 +777,10 @@ export default function KanbanPanel({
                         {!readOnly && (
                           <button
                             disabled={busy}
-                            onClick={() => setPurging(entry.card.id)}
+                            onClick={() => {
+                              setClearConfirm("");
+                              setPurging(entry.card.id);
+                            }}
                           >
                             Delete permanently
                           </button>
@@ -834,9 +993,11 @@ export default function KanbanPanel({
                                   !!search ||
                                   view !== "board"
                                 }
-                                onClick={() =>
-                                  move(card, column.id, cards[index - 1].id)
-                                }
+                                onClick={() => {
+                                  const prev = cards[index - 1];
+                                  if (prev === undefined) return;
+                                  move(card, column.id, prev.id);
+                                }}
                               >
                                 ↑
                               </button>
@@ -854,7 +1015,7 @@ export default function KanbanPanel({
                                     card,
                                     column.id,
                                     index + 2 < cards.length
-                                      ? cards[index + 2].id
+                                      ? (cards[index + 2]?.id ?? null)
                                       : null,
                                   )
                                 }

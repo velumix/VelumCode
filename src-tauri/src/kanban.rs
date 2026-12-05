@@ -47,6 +47,8 @@ pub enum Request {
     Replace {
         revision: u64,
         cards: Vec<Card>,
+        #[serde(default)]
+        trash: Option<Vec<DeletedCard>>,
     },
     Load {},
     Save {
@@ -234,7 +236,7 @@ impl Store {
             return Err("This board changed on another screen. Refresh the board before trying again. Your unsaved card is still here.".into());
         }
         match request {
-            Request::Replace { cards, .. } => {
+            Request::Replace { cards, trash, .. } => {
                 if cards.len() > 300 {
                     return Err("This board is full (300 maximum).".into());
                 }
@@ -246,6 +248,15 @@ impl Store {
                     }
                 }
                 board.cards = cards;
+                if let Some(new_trash) = trash {
+                    if new_trash.len() > 50 {
+                        return Err("Task trash exceeds its limit.".into());
+                    }
+                    for deleted in &new_trash {
+                        validate(&deleted.card)?;
+                    }
+                    board.trash = new_trash;
+                }
             }
             Request::Save { mut card, .. } => {
                 card.title = card.title.trim().into();
@@ -796,5 +807,56 @@ mod tests {
             serde_json::from_str::<Request>(r#"{"action":"load","workspace":"elsewhere"}"#)
                 .is_err()
         );
+    }
+    #[test]
+    fn replace_persists_trash_and_enforces_trash_limit() {
+        let root = std::env::temp_dir().join(format!("velum-replace-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let store = Store {
+            root: root.join("boards"),
+            lock: Mutex::new(()),
+        };
+        let workspace = root.to_str().unwrap();
+        let kept = task("Kept");
+        let trashed = task("Trashed");
+        let updated = store
+            .request(
+                workspace,
+                Request::Replace {
+                    revision: 0,
+                    cards: vec![kept.clone()],
+                    trash: Some(vec![DeletedCard {
+                        card: trashed.clone(),
+                        deleted_at: crate::automation::now(),
+                    }]),
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.revision, 1);
+        assert_eq!(updated.cards.len(), 1);
+        assert_eq!(updated.trash.len(), 1);
+        assert_eq!(updated.trash[0].card.id, trashed.id);
+
+        let reloaded = store.request(workspace, Request::Load {}).unwrap();
+        assert_eq!(reloaded.trash.len(), 1);
+        assert_eq!(reloaded.trash[0].card.id, trashed.id);
+
+        let too_much_trash: Vec<DeletedCard> = (0..51)
+            .map(|i| DeletedCard {
+                card: task(&format!("T{i}")),
+                deleted_at: crate::automation::now(),
+            })
+            .collect();
+        assert!(store
+            .request(
+                workspace,
+                Request::Replace {
+                    revision: 1,
+                    cards: vec![kept],
+                    trash: Some(too_much_trash),
+                },
+            )
+            .is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 }

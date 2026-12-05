@@ -1362,6 +1362,7 @@ fn spawn_reader(
                     Provider::Antigravity => "Antigravity per-step provider accounting for this turn",
                     Provider::Bonsai => "Bonsai local llama-server per-step accounting for this turn",
                     Provider::OpenCode => "OpenCode step accounting for this turn",
+                    Provider::SubQ => "SubQ step accounting for this turn",
                 }
             }.into();
         }

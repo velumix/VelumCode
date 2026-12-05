@@ -1,0 +1,24 @@
+appId: com.velumix.velumcode
+productName: Velum Code
+directories:
+  output: artifacts/release
+  buildResources: src-tauri/icons
+files:
+  - dist/**/*
+  - electron/dist/**/*
+  - native/v2/**/*
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: src-tauri/icons/icon.ico
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: Velum Code
+npmRebuild: false
+publish:
+  provider: github
+  owner: velumix
+  repo: VelumCode

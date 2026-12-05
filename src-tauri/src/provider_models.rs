@@ -40,6 +40,9 @@ impl RunOptions {
                 || (provider == Provider::Claude
                     && !["low", "medium", "high", "xhigh", "max"]
                         .contains(&self.reasoning.as_str()))
+                // Savant always reasons; only low/high/max are accepted.
+                || (provider == Provider::SubQ
+                    && !["low", "high", "max"].contains(&self.reasoning.as_str()))
                 || (provider == Provider::Bonsai
                     && !["none", "low", "medium", "xhigh"].contains(&self.reasoning.as_str()))
                 // OpenCode selects depth by model, not by effort flag.
@@ -77,6 +80,7 @@ impl RunOptions {
                 }
                 // Unreachable: validate() rejects OpenCode reasoning.
                 Provider::OpenCode => vec![],
+                Provider::SubQ => ["--effort".into(), self.reasoning.clone()].to_vec(),
             });
         }
         args
@@ -674,7 +678,41 @@ fn discover_opencode() -> Result<Catalog, String> {
     })
 }
 
+/// SubQ's catalog is static: Savant is the only chat model family, and the
+/// API key (not a CLI login) decides access.
+fn discover_subq() -> Result<Catalog, String> {
+    let efforts = || vec!["low".into(), "high".into(), "max".into()];
+    let models = vec![
+        Model {
+            id: "subq-savant-1.4".into(),
+            label: "SubQ Savant 1.4".into(),
+            description: "4M-token long-context reasoning · $0.10 in / $0.50 out per 1M".into(),
+            efforts: efforts(),
+            default_effort: "high".into(),
+            is_default: true,
+        },
+        Model {
+            id: "subq-savant-latest".into(),
+            label: "SubQ Savant (latest)".into(),
+            description: "Alias that follows the newest Savant release".into(),
+            efforts: efforts(),
+            default_effort: "high".into(),
+            is_default: false,
+        },
+    ];
+    Ok(Catalog {
+        defaults: resolve_defaults(&models, RunOptions::default()),
+        notice: (!crate::subq::key_status().configured).then(|| {
+            "Add your SubQ API key (SubQ API key button) before the first turn.".into()
+        }),
+        models,
+    })
+}
+
 fn discover(provider: Provider) -> Result<Catalog, String> {
+    if provider == Provider::SubQ {
+        return discover_subq();
+    }
     if provider == Provider::OpenCode {
         return discover_opencode();
     }

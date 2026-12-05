@@ -173,3 +173,31 @@ test("Work on this opens a fresh draft without sending or changing the old one",
     "Existing conversation draft",
   );
 });
+test("Bulk actions clear done tasks, clear all tasks, and empty trash with confirmation", async ({
+  page,
+}) => {
+  await boot(page);
+  await page.getByRole("button", { name: "Kanban", exact: true }).click();
+  await add(page, "Shipped task", "Done");
+  await add(page, "Open task one");
+  await add(page, "Open task two");
+  await page.getByRole("button", { name: "Clear done", exact: true }).click();
+  await page.getByRole("button", { name: "Move Done to Trash", exact: true }).click();
+  await expect(page.locator(".kanban-card")).toHaveCount(2);
+  await expect(page.getByRole("button", { name: /Trash 1/ })).toBeVisible();
+
+  await page.getByRole("button", { name: "Clear all", exact: true }).click();
+  await page.getByRole("button", { name: "Keep tasks", exact: true }).click();
+  await expect(page.locator(".kanban-card")).toHaveCount(2);
+
+  await page.getByRole("button", { name: "Clear all", exact: true }).click();
+  await page.getByRole("button", { name: "Move all to Trash", exact: true }).click();
+  await expect(page.locator(".kanban-card")).toHaveCount(0);
+  await page.getByRole("button", { name: /Trash 3/ }).click();
+  await page.getByRole("button", { name: "Empty trash", exact: true }).click();
+  expect(
+    (await new AxeBuilder({ page }).include(".kanban-panel").analyze()).violations,
+  ).toEqual([]);
+  await page.getByRole("button", { name: "Confirm empty trash", exact: true }).click();
+  await expect(page.getByText("Trash is empty.")).toBeVisible();
+});

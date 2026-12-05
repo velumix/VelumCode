@@ -37,6 +37,7 @@ mod skill_catalog;
 mod skill_github;
 mod skills;
 mod storage;
+mod subq;
 mod tailscale;
 mod tool_bridge;
 mod tool_control;
@@ -97,6 +98,7 @@ pub fn run() {
             automation::setup(app.handle());
             desktop::setup(app)?;
             preferences::setup(app)?;
+            subq::setup(app.handle())?;
             tool_bridge::setup(app)?;
             remote::setup(app)?;
             github::setup(app.handle())?;
@@ -144,6 +146,9 @@ pub fn run() {
             history::history_desktop_load,
             pty::pty_spawn,
             providers::provider_status,
+            subq::subq_key_status,
+            subq::subq_key_save,
+            subq::subq_key_clear,
             provider_models::provider_models,
             provider_models::provider_warmup,
             provider_models::provider_opencode_stats,
