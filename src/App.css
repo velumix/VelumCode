@@ -678,3 +678,73 @@ kbd { font: inherit; }
 /* Structured tool details */
 .tool-subagent { padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-size: calc(9.5px * var(--ui-scale)); text-transform: uppercase; letter-spacing: 0.04em; }
 .tool-diff { margin: 0 10px 10px; max-height: 320px; overflow: auto; border: 1px solid var(--control-border); border-radius: 6px; background: var(--control-bg); font: calc(11px * var(--ui-scale))/1.6 var(--code-font); }
+
+/* ============================================================
+   UX revamp — quiet shell, grouped navigation, one focal composer.
+   Flat chrome (no blur stack), hairline dividers, varied radii:
+   6px controls / 8px chips / 12px composer & bubbles.
+   ============================================================ */
+.app { border: 0; }
+.titlebar { flex-basis: 36px; background: var(--panel); }
+.titlebar-brand > span { font-weight: 600; letter-spacing: -.1px; }
+.global-search { width: min(340px, 34vw); height: 26px; border-radius: 6px; background: var(--control-bg); box-shadow: none; }
+.global-search:hover { box-shadow: none; }
+
+/* Sidebar: project → primary action → conversations → grouped nav */
+.sidebar { padding: 12px 10px 10px; gap: 0; }
+.sidebar-project { margin: 2px 6px 12px; }
+.project-icon { width: 30px; height: 30px; border-radius: 7px; }
+.tab-new { min-height: 34px; border-radius: 7px; font-weight: 600; }
+.sidebar-label { padding: 16px 8px 6px; letter-spacing: .08em; }
+.tablist { gap: 2px; }
+.tab { min-height: 44px; padding: 7px 8px; border-radius: 7px; }
+.tab-title { font-size: calc(12.5px * var(--ui-scale)); }
+.tab-close { width: 22px; height: 22px; border-radius: 5px; }
+.sidebar-footer { gap: 0; padding-top: 10px; }
+.sidebar-nav { display: flex; flex-direction: column; gap: 1px; }
+.sidebar-nav-label { display: block; padding: 10px 8px 4px; color: var(--subtle); font-size: calc(10px * var(--ui-scale)); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.sidebar-footer .sidebar-nav button { min-height: 32px; padding: 6px 8px; border-radius: 6px; font-size: calc(12px * var(--ui-scale)); }
+.sidebar-footer .sidebar-nav button:hover { background: var(--hover); }
+.sidebar-footer .sidebar-nav button:disabled { opacity: .45; }
+.sidebar-footer .guidance-review-count { margin-left: auto; }
+
+/* Conversation toolbar: title left, actions grouped right */
+.conversation-toolbar { flex-basis: 44px; padding: 0 16px 0 20px; gap: 10px; }
+.conversation-heading h1 { font-size: calc(13.5px * var(--ui-scale)); }
+.toolbar-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.toolbar-actions .status-btn { border-color: transparent; background: transparent; }
+.toolbar-actions .status-btn:hover:not(:disabled) { background: var(--hover); border-color: transparent; }
+.toolbar-actions .restart-btn { border-color: transparent; background: transparent; }
+.toolbar-actions .restart-btn:hover { background: var(--hover); border-color: transparent; }
+.mode-toggle { border-radius: 7px; }
+.mode-toggle button { min-width: 74px; }
+
+/* Provider bar reads as settings row, not a second toolbar */
+.provider-bar { padding: 8px 20px; gap: 6px; }
+.provider-bar select { border-radius: 6px; }
+
+/* Statusbar: one quiet line; state left, session meta right */
+.statusbar { flex-basis: 28px; padding: 0 12px 0 20px; gap: 6px; }
+.statusbar .notification-toggle { padding: 2px 6px; }
+.footer-tray-pill { background: transparent; border-color: transparent; padding: 2px 4px; }
+.footer-tray-pill:hover { border-color: transparent; }
+
+/* Banners sit flush under the titlebar, not as extra toolbars */
+.desktop-notice, .update-banner { padding: 7px 20px; font-size: calc(12px * var(--ui-scale)); }
+.update-banner-badge { text-transform: none; letter-spacing: 0; border-radius: 5px; }
+
+/* Command palette: single floating surface */
+.palette { border-radius: 10px; }
+.palette-item { min-height: 36px; border-radius: 6px; }
+
+@media (max-width: 980px) {
+  .sidebar-nav-label { display: none; }
+  .sidebar-nav { align-items: center; }
+}
+@media (max-width: 780px) {
+  .conversation-toolbar { padding-inline: 14px; }
+  .toolbar-actions .status-btn span { display: none; }
+  .toolbar-actions .status-btn { padding: 0 7px; }
+  .global-search { width: 200px; }
+  .statusbar .status-text { max-width: 34vw; }
+}

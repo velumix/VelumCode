@@ -1093,3 +1093,96 @@ button.cv-bot-pill-btn.active {
   }
 }
 
+/* ============================================================
+   UX revamp — conversation surface.
+   One unified header (toolbar + session bar + assistant summary
+   share a flat panel and hairlines), flat assistant replies,
+   user turns as compact right-aligned bubbles, starters as a
+   scannable list, and the composer as the single focal card.
+   ============================================================ */
+
+/* Unified session header */
+.chat-view-header { height: 40px; padding: 0 16px 0 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+button.cv-bot-pill-btn { border-color: transparent; background: transparent; padding: 4px 8px; border-radius: 6px; }
+button.cv-bot-pill-btn:hover { background: var(--hover); border-color: transparent; }
+button.cv-bot-pill-btn.active { background: var(--accent-dim); border-color: transparent; box-shadow: none; }
+.cv-project-pill { border-color: transparent; background: transparent; }
+.cv-mode-toggle { border-radius: 7px; }
+.cv-mode-toggle button { min-height: 24px; padding: 3px 9px; border-radius: 5px; }
+.cv-mode-toggle button.active { background: var(--accent-dim); color: var(--accent); box-shadow: none; font-weight: 600; }
+.cv-tools-chip, .cv-diff-chip { border-radius: 6px; min-height: 24px; }
+
+/* Assistant summary becomes a quiet breadcrumb under the header */
+.assistant-summary { height: 32px; padding: 0 20px; gap: 8px; }
+.assistant-controls { border-bottom: 1px solid var(--border); background: var(--panel); }
+
+/* Transcript rhythm: more air between turns, less box chrome */
+.app .chat-scroll { gap: 20px; padding: 24px 28px 20px; }
+.app .chat-scroll .msg.assistant { padding: 4px 2px 8px; border-radius: 0; }
+.app .chat-scroll .msg.assistant.continuation { padding: 2px 40px 8px 2px; }
+.app .chat-scroll .msg.user {
+  align-self: flex-end;
+  width: fit-content;
+  max-width: min(82%, 560px);
+  margin-left: auto;
+  margin-right: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+  border-radius: 12px 12px 4px 12px;
+  background: var(--accent-dim);
+  box-shadow: none;
+}
+.app .chat-scroll .msg.user .message-header { margin-bottom: 6px; }
+.app .msg.assistant .message-header { margin-bottom: 8px; }
+.response-actions { margin-top: 10px; }
+.response-actions button { border-color: transparent; background: transparent; padding: 4px 7px; border-radius: 6px; }
+.response-actions button:hover { background: var(--hover); border-color: transparent; }
+.agent-activity { border-radius: 8px; }
+.tool-card { border-radius: 8px; }
+
+/* Empty state: left-aligned launchpad, starters as list rows */
+.app .chat-empty { max-width: 620px; padding: 24px 8px 12px; }
+.app .chat-empty h2 { font-size: clamp(24px, 3vw, 30px); }
+.app .chat-starters { display: flex; flex-direction: column; gap: 4px; margin-top: 20px; }
+.app .starter-btn {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: left;
+}
+.app .starter-btn:hover:not(:disabled) { transform: none; background: var(--hover); border-color: var(--border); box-shadow: none; }
+.app .starter-icon { grid-row: 1 / span 2; display: grid; place-items: center; width: 34px; height: 34px; margin: 0; border-radius: 7px; background: var(--raised); color: var(--accent); }
+.app .starter-btn strong { grid-column: 2; font-size: calc(12.5px * var(--ui-scale)); }
+.app .starter-btn > span:not(.starter-icon) { grid-column: 2; margin-top: 1px; }
+.app .starter-arrow { position: static; grid-column: 3; grid-row: 1 / span 2; }
+.chat-empty-chip { border-radius: 6px; }
+.chat-workflow-chip { min-height: 26px; padding: 3px 10px; }
+
+/* Composer: the one elevated surface in the pane */
+.composer-dock { padding: 8px 0 6px; }
+.app .composer { padding: 12px 14px 10px; border-radius: 12px; }
+.composer textarea { min-height: 44px; font-size: calc(13.5px * var(--ui-scale)); line-height: 1.55; }
+.composer-actions { gap: 6px; padding-top: 8px; border-top: 1px solid var(--border); margin-top: 6px; }
+.app .composer-btn { width: 36px; height: 36px; border-radius: 8px; }
+.yolo-btn { min-height: 28px; border-radius: 6px; }
+.project-context-row { padding-top: 6px; }
+
+@media (max-width: 800px) {
+  .chat-view-header { padding-inline: 12px; }
+  .cv-status-text { max-width: 110px; }
+  .app .chat-scroll .msg.user { max-width: 92%; }
+  .app .chat-scroll { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cv-peer-chip:hover, .app .starter-btn:hover:not(:disabled) { transform: none; }
+}
+

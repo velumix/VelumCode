@@ -871,6 +871,7 @@ export default function App() {
         <div className="conversation-heading">
           <h1>{activeTab ? conversationTitle(activeTab.title) : "New conversation"}</h1>
         </div>
+        <div className="toolbar-actions">
         {activeTab && (
           <div className="mode-toggle" data-mode={activeTab.mode} role="group" aria-label="Tab mode">
             <button type="button" className={activeTab.mode === "agent" ? "active" : ""} aria-pressed={activeTab.mode === "agent"} onClick={() => setMode(activeTab.id, "agent")}>
@@ -887,6 +888,7 @@ export default function App() {
         <button type="button" className={`restart-btn${failed ? " primary" : ""}`} onClick={restartActive} aria-label="Restart" title="Restart this session">
           <Icon name="reset" size={17} />
         </button>
+        </div>
       </div>
       {activeTab && <ProviderPicker compact={settings.compactControls} key={activeTab.id} value={activeTab.provider} options={activeTab.options} onOptionsChange={(options) => configure(activeTab, options)} disabled={activeTab.agentStatus.kind === "starting" || activeTab.agentStatus.kind === "running" || (activeTab.agentStatus.queued ?? 0) > 0} terminal={activeTab.mode === "terminal"} failure={activeTab.agentStatus.kind === "error" ? activeTab.agentStatus.message : undefined} onChange={(provider) => { if (provider !== activeTab.provider) openProvider(provider); }}
         botPicker={activeTab.mode === 'agent' && <ChoiceMenu label="Bot" value={activeTab.bot_id||'provider'} choices={[{id:'provider',label:'Provider assistant',description:'Use the CLI without a custom personality'},...bots.filter(b=>b.enabled).map(b=>({id:b.id,label:b.name,description:b.role||providerNames[b.provider]})),{id:'manage',label:'Create or edit bots…'}]} onChange={id=>{

@@ -48,9 +48,11 @@ textarea:focus-visible {
   backdrop-filter: var(--glass-filter);
   border-color: var(--border);
 }
+/* Chrome bars stay flat so glass is reserved for floating surfaces
+   (sidebar, composer, dialogs); stacking blur on every bar muddied text. */
 .app :is(.titlebar, .conversation-toolbar, .provider-bar, .statusbar) {
-  background: var(--glass-sidebar);
-  backdrop-filter: var(--glass-filter);
+  background: var(--panel);
+  backdrop-filter: none;
   border-color: var(--border);
 }
 .app .conversation-pane {
@@ -141,7 +143,7 @@ textarea:focus-visible {
   border-radius: var(--radius);
 }
 .app .conversation-toolbar {
-  flex-basis: calc(64px * var(--density));
+  flex-basis: calc(44px * var(--density));
 }
 .app .provider-bar {
   padding-block: calc(10px * var(--density));
@@ -300,6 +302,7 @@ textarea:focus-visible {
     .sidebar-project > div,
     .tab-new > span,
     .sidebar-label > span:first-child,
+    .sidebar-nav-label,
     .tab-copy,
     .sidebar-footer button > span,
     .sidebar-footer kbd

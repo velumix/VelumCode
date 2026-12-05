@@ -127,6 +127,8 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onNew, onCom
       ))}
       </div>
       <div className="sidebar-footer">
+        <span className="sidebar-nav-label" aria-hidden="true">Workspace</span>
+        <nav className="sidebar-nav" aria-label="Workspace tools">
         {onBotDashboard && (
           <button
             type="button"
@@ -147,8 +149,12 @@ export default function TabBar({ tabs, activeId, onSelect, onClose, onNew, onCom
         <button type="button" onClick={onKanban} disabled={!workspace} aria-label="Kanban" title="Workspace Kanban"><Icon name="board" size={18}/><span>Kanban</span></button>
         <button type="button" onClick={onPlugins} aria-label="Plugins" title="Plugins"><Icon name="code" size={18}/><span>Plugins</span></button>
         <button type="button" onClick={onSkills} aria-label="Skills" title="Skills"><Icon name="layers" size={18}/><span>Skills</span></button>
+        </nav>
+        <span className="sidebar-nav-label" aria-hidden="true">System</span>
+        <nav className="sidebar-nav" aria-label="System">
         <button type="button" onClick={onSettings} aria-label="Settings" title="Settings (Ctrl+,)"><Icon name="settings" size={18}/><span>Settings</span><kbd>Ctrl ,</kbd></button>
         <button type="button" onClick={onCommands} aria-label="Command menu" title="Command menu (Ctrl+K)"><Icon name="command" size={18} /><span>Command menu</span><kbd>Ctrl K</kbd></button>
+        </nav>
       </div>
     </aside>
   );
