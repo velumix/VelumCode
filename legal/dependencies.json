@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "appVersion": "0.7.58",
+  "appVersion": "0.7.59",
   "target": "x86_64-pc-windows-msvc",
   "scope": "Conservative Windows x64 inventory: installed npm non-dev packages; Cargo normal and build dependency closure (including host/procedural-macro tools); pinned NSIS, WebView2 SDK and Rust standard-library notices. Not a byte-level binary SBOM. Android has its own inventory. External provider CLIs, Tailscale, ADB and the separately installed WebView2 Runtime are not included as Velum-bundled packages.",
   "inputNormalization": "UTF-8 text with LF line endings; upstream notice/archive hashes use original bytes",
   "inputs": {
-    "package-lock.json": "01939633666ee559895eb21cc1182b68b47eddc1714127f7b8b3a86625f8e265",
-    "src-tauri/Cargo.lock": "1b83b5b3140e65fb15697ec1d7293d9e173115592afe68f41f848087687ecf77",
+    "package-lock.json": "20bff7442303b5217e13b6f45bd484a03452deaa4c805e5c526985c4bcf60ed8",
+    "src-tauri/Cargo.lock": "04f4ffea2896125674923c5a8e71c23621b1a1141bb177d8f64cc451d279f108",
     "rust-toolchain.toml": "887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167",
     "legal/upstream.json": "a6d226c4bd3ca3afe7f956a0a3c1f904c639c66945dd22f0d653b472019570a0"
   },
