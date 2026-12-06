@@ -1,6 +1,6 @@
 [package]
 name = "velum-code"
-version = "0.7.65"
+version = "0.7.66"
 description = "Velum Code - a native desktop studio for coding agents"
 authors = ["velumix"]
 license = "Apache-2.0"
