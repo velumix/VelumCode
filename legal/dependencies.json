@@ -6,7 +6,7 @@
   "inputNormalization": "UTF-8 text with LF line endings; upstream notice/archive hashes use original bytes",
   "inputs": {
     "package-lock.json": "cfcaa184aaf0a639688ce1841f238b2d904332f5c710b8848acdceaa974b355a",
-    "src-tauri/Cargo.lock": "75367f24916a1f702c2576b161aad4a3756549571de976b12093a60cd89f387c",
+    "src-tauri/Cargo.lock": "ca382e2242ba442f9caf92874b3f83919dda7bc9faf35639d25a02128de7e7f4",
     "rust-toolchain.toml": "887f9be066a15585a2c583578e84b0fcb541126d81546276bad3d2ff00d61167",
     "legal/upstream.json": "a6d226c4bd3ca3afe7f956a0a3c1f904c639c66945dd22f0d653b472019570a0"
   },
