@@ -45,6 +45,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:token-optimizer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:subq
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:sillytavern
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:unit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm test
       - name: Upload browser failure evidence
         if: failure()
