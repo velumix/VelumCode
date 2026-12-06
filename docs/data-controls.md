@@ -13,6 +13,11 @@ identifier `com.velumix.musecode`. On Windows, the standard configuration
 location is `%APPDATA%\com.velumix.musecode`. Development/QA sessions can
 override this with `MUSE_CODE_CONFIG_DIR`; the override is not a provider setting.
 
+The identifier predates the Velum Code name. It is kept deliberately: changing
+it would move the configuration directory, break installed-app updates and
+orphan existing history, credentials and bot data unless a migration ran first.
+Treat it as a stable storage key, not a product name.
+
 | Location relative to the configuration directory | Contents |
 | --- | --- |
 | `history/desktop.json` | Open tabs, drafts, queues, provider choices and session recovery metadata |

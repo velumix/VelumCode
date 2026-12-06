@@ -145,7 +145,12 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .build(app)?;
     #[cfg(windows)]
     match notifications::register_activator(app.handle()) {
-        Ok(cookie) => *app.state::<DesktopState>().activator_cookie.lock().unwrap() = Some(cookie),
+        Ok(cookie) => {
+            *app.state::<DesktopState>()
+                .activator_cookie
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cookie)
+        }
         Err(error) => report_error(
             app.handle(),
             format!("Windows notification activation is unavailable: {error}"),
@@ -175,7 +180,10 @@ pub fn show(app: &AppHandle, tab_id: Option<String>) {
             return;
         }
         if let Some(id) = tab_id {
-            *state.navigation.lock().unwrap() = Some(id);
+            *state
+                .navigation
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id);
         }
     }
     if let Some(window) = app.get_webview_window("main") {
@@ -247,7 +255,10 @@ fn set_notifications(app: &AppHandle, enabled: bool) -> Result<DesktopStatus, St
     if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
         let _ = item.set_checked(enabled);
     }
-    *state.last_error.lock().unwrap() = None;
+    *state
+        .last_error
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     let result = status(&state);
     let _ = app.emit("desktop-status", &result);
     Ok(result)
@@ -341,7 +352,10 @@ fn send_test(app: &AppHandle) -> Result<(), String> {
         None,
     )?;
     let state = app.state::<DesktopState>();
-    *state.last_error.lock().unwrap() = None;
+    *state
+        .last_error
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     let _ = app.emit("desktop-status", status(&state));
     Ok(())
 }

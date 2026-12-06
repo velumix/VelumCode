@@ -148,3 +148,13 @@ test("bot handoffs include accepted conversation messages and exclude rejected s
   await expect(composer(page)).toHaveValue(/Accepted answer/);
   expect(await composer(page).inputValue()).not.toContain("Rejected prompt");
 });
+
+test("an uncaught async failure surfaces as an alert instead of vanishing", async ({ page }) => {
+  await boot(page);
+  await page.evaluate(() => {
+    void Promise.reject(new Error("simulated background failure"));
+  });
+  await expect(page.locator(".desktop-notice[role='alert']")).toContainText(
+    "Unexpected error: simulated background failure",
+  );
+});

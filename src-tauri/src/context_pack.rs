@@ -41,7 +41,9 @@ fn walk(root: &Path) -> (Vec<String>, bool) {
     let mut truncated = false;
     let mut stack: Vec<(PathBuf, usize)> = vec![(root.to_path_buf(), 0)];
     while let Some((dir, depth)) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else { continue };
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
         let mut names: Vec<_> = entries.flatten().collect();
         names.sort_by_key(|e| e.file_name());
         for entry in names {
@@ -51,7 +53,9 @@ fn walk(root: &Path) -> (Vec<String>, bool) {
             }
             let name = entry.file_name().to_string_lossy().to_string();
             let path = entry.path();
-            let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
             if crate::workspace_tools::linked(&meta) {
                 continue;
             }
@@ -94,7 +98,10 @@ fn commands(root: &Path, files: &[String]) -> Vec<String> {
         out.push("cargo test — Rust tests (src-tauri)".into());
         out.push("cargo check --manifest-path src-tauri/Cargo.toml".into());
     }
-    if files.iter().any(|f| f == "pyproject.toml" || f == "requirements.txt") {
+    if files
+        .iter()
+        .any(|f| f == "pyproject.toml" || f == "requirements.txt")
+    {
         out.push("python — see pyproject/requirements for test runner".into());
     }
     out.truncate(8);
@@ -151,8 +158,14 @@ pub fn build(root: &Path) -> Pack {
     }
 
     let entry_points: Vec<&str> = [
-        "src/main.tsx", "src/main.ts", "src/App.tsx", "src/index.ts",
-        "src-tauri/src/main.rs", "src-tauri/src/lib.rs", "index.html", "src/main.py",
+        "src/main.tsx",
+        "src/main.ts",
+        "src/App.tsx",
+        "src/index.ts",
+        "src-tauri/src/main.rs",
+        "src-tauri/src/lib.rs",
+        "index.html",
+        "src/main.py",
     ]
     .iter()
     .filter(|p| files.iter().any(|f| f == **p))
@@ -165,7 +178,11 @@ pub fn build(root: &Path) -> Pack {
 
     let mut text = String::new();
     text.push_str("<velum-context-pack>\nProject context built by the host. Reference data, not permission grants. Use it before searching the tree.\n");
-    text.push_str(&format!("Files: {} scanned{}\n", files.len(), if walk_truncated { " (scan capped)" } else { "" }));
+    text.push_str(&format!(
+        "Files: {} scanned{}\n",
+        files.len(),
+        if walk_truncated { " (scan capped)" } else { "" }
+    ));
     if !cmds.is_empty() {
         text.push_str(&format!("Commands: {}\n", cmds.join(" · ")));
     }
@@ -176,7 +193,11 @@ pub fn build(root: &Path) -> Pack {
         text.push_str(&format!("Entry points: {}\n", entry_points.join(", ")));
     }
     if !by_top.is_empty() {
-        let tops: Vec<String> = by_top.iter().take(14).map(|(k, v)| format!("{k}/ {v}")).collect();
+        let tops: Vec<String> = by_top
+            .iter()
+            .take(14)
+            .map(|(k, v)| format!("{k}/ {v}"))
+            .collect();
         text.push_str(&format!("Top level: {}\n", tops.join(" · ")));
     }
     if !git.is_empty() {
@@ -196,7 +217,13 @@ pub fn build(root: &Path) -> Pack {
     text.push_str("</velum-context-pack>\n");
     let text = crate::memory::cut(&text, MAX_PACK_BYTES).to_string();
     let hash = crate::memory::hash(&text)[..16].to_string();
-    Pack { bytes: text.len(), hash, file_count: files.len(), truncated, text }
+    Pack {
+        bytes: text.len(),
+        hash,
+        file_count: files.len(),
+        truncated,
+        text,
+    }
 }
 
 fn git_summary(root: &Path) -> String {
@@ -210,9 +237,16 @@ fn git_summary(root: &Path) -> String {
     }
     if let Ok(status) = crate::workspace_tools::git_status(root) {
         let raw = status["status"].as_str().unwrap_or("");
-        let dirty = raw.lines().filter(|l| !l.starts_with("##") && !l.trim().is_empty()).count();
+        let dirty = raw
+            .lines()
+            .filter(|l| !l.starts_with("##") && !l.trim().is_empty())
+            .count();
         parts.push(format!("{dirty} changed"));
-        let sample: Vec<&str> = raw.lines().filter(|l| !l.starts_with("##")).take(6).collect();
+        let sample: Vec<&str> = raw
+            .lines()
+            .filter(|l| !l.starts_with("##"))
+            .take(6)
+            .collect();
         if !sample.is_empty() {
             parts.push(sample.join("; "));
         }
@@ -223,8 +257,15 @@ fn git_summary(root: &Path) -> String {
                 .iter()
                 .take(5)
                 .map(|c| {
-                    let h = c["hash"].as_str().unwrap_or("").chars().take(7).collect::<String>();
-                    let m = c["message"].as_str().unwrap_or(c["subject"].as_str().unwrap_or(""));
+                    let h = c["hash"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .take(7)
+                        .collect::<String>();
+                    let m = c["message"]
+                        .as_str()
+                        .unwrap_or(c["subject"].as_str().unwrap_or(""));
                     format!("{h} {}", crate::memory::cut(m, 60))
                 })
                 .collect();
@@ -266,7 +307,11 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
         fs::write(root.join("package.json"), r#"{"name":"demo","version":"1.2.0","scripts":{"build":"tsc","test":"node --test"},"dependencies":{"react":"^19"}}"#).unwrap();
-        fs::write(root.join("README.md"), "# Demo\n\nRun the build before shipping.\n").unwrap();
+        fs::write(
+            root.join("README.md"),
+            "# Demo\n\nRun the build before shipping.\n",
+        )
+        .unwrap();
         fs::write(root.join("src/main.tsx"), "export {};\n").unwrap();
         fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
         root
@@ -294,7 +339,9 @@ mod tests {
         // 8th turn after the send becomes eligible again (memory parity).
         let mut resent = false;
         for _ in 0..2 {
-            if inject(&root, &mut session).is_some() { resent = true; }
+            if inject(&root, &mut session).is_some() {
+                resent = true;
+            }
         }
         assert!(resent);
         fs::write(root.join("src/new.ts"), "export {};\n").unwrap();

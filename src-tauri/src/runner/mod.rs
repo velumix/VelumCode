@@ -65,7 +65,11 @@ struct PendingProbe {
 impl Drop for PendingProbe {
     fn drop(&mut self) {
         if let Some(probe) = self.probe.as_mut() {
-            self.session.access.lock().unwrap().agent = probe.finish();
+            self.session
+                .access
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .agent = probe.finish();
         }
     }
 }
@@ -106,7 +110,7 @@ impl AccessState {
             if sanitized {
                 crate::workspace_access::sanitized(r)
             } else {
-                serde_json::to_value(r).unwrap()
+                serde_json::to_value(r).unwrap_or(serde_json::Value::Null)
             }
         };
         serde_json::json!({"host":self.host.as_ref().map(report),"agent":report(&self.agent),
@@ -203,17 +207,35 @@ impl AgentState {
         ) {
             return Err("Terminal continuation is unavailable for this provider.".into());
         }
-        if *session.running.lock().unwrap() || session.child.lock().unwrap().is_some() {
+        if *session
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            || session
+                .child
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_some()
+        {
             return Err(
                 "Stop the headless turn and wait for it to finish before continuing in terminal."
                     .into(),
             );
         }
-        if !session.queue.lock().unwrap().items.is_empty() {
+        if !session
+            .queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .items
+            .is_empty()
+        {
             return Err("Finish or clear queued messages before continuing in terminal.".into());
         }
         if sessions.iter().any(|(id, other)| {
-            *other.running.lock().unwrap()
+            *other
+                .running
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 && other.workspace == session.workspace
                 && app.state::<crate::automation::Store>().managed(id)
         }) {
@@ -222,7 +244,11 @@ impl AgentState {
                     .into(),
             );
         }
-        let session_id = session.session_id.lock().unwrap().clone();
+        let session_id = session
+            .session_id
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         uuid::Uuid::parse_str(&session_id)
             .map_err(|_| "This conversation has no saved provider session yet.")?;
         let key = format!("{}:{session_id}", session.provider.command());
@@ -234,7 +260,11 @@ impl AgentState {
             return Err("This conversation is already open in a terminal.".into());
         }
         leases.insert(key.clone(), (tab.into(), session.workspace.clone()));
-        let options = session.options.lock().unwrap().clone();
+        let options = session
+            .options
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         Ok(TerminalContinuation {
             provider: session.provider,
             options,
@@ -252,11 +282,14 @@ impl AgentState {
         let key = format!(
             "{}:{}",
             session.provider.command(),
-            session.session_id.lock().unwrap()
+            session
+                .session_id
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
         );
         self.terminal_leases
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter()
             .any(|(id, (tab, _))| id == &key || tab == &session.tab_id)
     }
@@ -279,7 +312,12 @@ impl AgentState {
             .sessions
             .lock()
             .map_err(|_| "Agent state unavailable.")?;
-        if !self.terminal_leases.lock().unwrap().is_empty() {
+        if !self
+            .terminal_leases
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+        {
             return Err(
                 "Close continued terminal conversations before restarting to update.".into(),
             );
@@ -319,7 +357,7 @@ impl AgentState {
                 measurement.elapsed_ms = clock.elapsed().as_millis().min(u64::MAX as u128) as u64;
             }
         }
-        let value = measurement.value();
+        let value = measurement.value().ok()?;
         Some(value)
     }
     pub fn record_host(
@@ -328,9 +366,18 @@ impl AgentState {
         workspace: &std::path::Path,
         report: crate::workspace_access::Report,
     ) {
-        if let Some(session) = self.sessions.lock().unwrap().get(id) {
+        if let Some(session) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+        {
             if session.workspace == workspace {
-                session.access.lock().unwrap().host = Some(report);
+                session
+                    .access
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .host = Some(report);
             }
         }
     }
@@ -377,7 +424,11 @@ impl AgentState {
     /// `automation::finish`, or between `agent_new` and `agent_send`).
     pub fn session_finishing(&self, id: &str) -> bool {
         let session = self.sessions.lock().ok().and_then(|s| s.get(id).cloned());
-        session.is_some_and(|s| !*s.running.lock().unwrap())
+        session.is_some_and(|s| {
+            !*s.running
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        })
     }
     pub fn review_wait(&self, id: &str) -> (bool, u64) {
         let session = self
@@ -398,13 +449,21 @@ impl AgentState {
     }
     pub fn workspace_busy(&self, workspace: &str) -> bool {
         let workspace = std::fs::canonicalize(workspace).ok();
-        let busy = self.sessions.lock().unwrap().values().any(|s| {
-            *s.running.lock().unwrap() && std::fs::canonicalize(&s.workspace).ok() == workspace
-        });
+        let busy = self
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+            .any(|s| {
+                *s.running
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    && std::fs::canonicalize(&s.workspace).ok() == workspace
+            });
         busy || self
             .terminal_leases
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .any(|(_, path)| std::fs::canonicalize(path).ok() == workspace)
     }
@@ -752,7 +811,9 @@ fn resolve_terminal(
     if (exit.is_none() || exit == Some(Some(0)))
         && ((terminal_cleanup && terminal.is_some()) || (completed && supervisor_failure.is_some()))
     {
-        return terminal.unwrap();
+        if let Some(event) = terminal {
+            return event;
+        }
     }
     if let Some(reason) = supervisor_failure {
         return AgentEvent::TurnEnd {
@@ -809,804 +870,6 @@ struct TurnContext {
     usage_session: String,
     usage_baseline: Option<crate::provider_usage::TurnUsage>,
     muse_offset: u64,
-}
-fn spawn_reader(
-    app: AppHandle,
-    id: String,
-    session: Arc<AgentSession>,
-    prompt: StagedPrompt,
-    mut output: child_process::Output,
-    context: TurnContext,
-) {
-    let TurnContext {
-        child,
-        mut control,
-        tools,
-        measurement,
-        mut probe,
-        memory_mode,
-        action_context,
-        started,
-        started_at,
-        usage_session,
-        usage_baseline,
-        muse_offset,
-    } = context;
-    // Both pipes are polled by the supervisor. Neither a blocked read nor a
-    // stderr-thread join can prevent this turn from reaching its deadline.
-    let stderr_tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
-    let probe_errors: Arc<Mutex<HashMap<&'static str, crate::workspace_access::OperationFailure>>> =
-        Arc::new(Mutex::new(HashMap::new()));
-    let probe_id = probe.as_ref().map(|p| p.id.clone());
-    let permission_denied = Arc::new(std::sync::atomic::AtomicBool::new(false));
-
-    std::thread::spawn(move || {
-        let state = app.state::<AgentState>();
-        let mut fold = Stream::new(session.provider);
-        let mut turn_usage = None;
-        let stdout_usage = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let muse_run = Arc::new(Mutex::new(None::<String>));
-        // Exec does not stream context counters on stdout. Watch only this
-        // thread's numeric metadata, and join before publishing completion.
-        let (usage_stop, usage_receiver) = std::sync::mpsc::channel::<u64>();
-        let usage_handle =
-            (matches!(session.provider, Provider::Codex | Provider::Muse) && control.is_none()).then(|| {
-                let app = app.clone();
-                let session = Arc::clone(&session);
-                let id = id.clone();
-                let stdout_usage = Arc::clone(&stdout_usage);
-                let muse_run = Arc::clone(&muse_run);
-                let measurement = Arc::clone(&measurement);
-                std::thread::spawn(move || {
-                    let mut last = None;
-                    let mut last_turn = None;
-                    let mut last_total = None;
-                    let mut known_session = usage_session.clone();
-                    let mut baseline = usage_baseline;
-                    let mut path = None;
-                    let mut muse_usage = crate::provider_usage::MuseUsage::new(muse_offset);
-                    loop {
-                        let completed_ms =
-                            match usage_receiver.recv_timeout(std::time::Duration::from_secs(1)) {
-                                Ok(elapsed) => Some(elapsed),
-                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
-                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                                    Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64)
-                                }
-                            };
-                        if session.provider == Provider::Muse {
-                            if path.is_none() {
-                                path = crate::provider_usage::muse_session_file(&usage_session);
-                            }
-                            let run = muse_run.lock().unwrap().clone();
-                            if let Some((path, run)) = path.as_deref().zip(run.as_deref()) {
-                                let usage = if completed_ms.is_some() {
-                                    muse_usage.finish(path, &usage_session, run)
-                                } else {
-                                    muse_usage.poll(path, &usage_session, run)
-                                };
-                                if let Some(mut usage) = usage {
-                                    usage.elapsed_ms = Some(completed_ms.unwrap_or_else(|| {
-                                        started.elapsed().as_millis().min(u64::MAX as u128) as u64
-                                    }));
-                                    let sessions = app.state::<AgentState>();
-                                    let sessions = sessions.sessions.lock().unwrap();
-                                    if sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &session)) {
-                                        measurement.lock().unwrap().observe_usage(
-                                            usage.clone(),
-                                            "Muse retained session records; current session and root run only",
-                                        );
-                                        emit(
-                                            &app,
-                                            &id,
-                                            AgentEvent::Usage {
-                                                context: muse_usage.context_estimate(),
-                                                turn: Some(usage.clone()),
-                                            },
-                                        );
-                                    }
-                                    last_turn = Some(usage);
-                                }
-                            }
-                            if completed_ms.is_some() {
-                                return (last_turn, last_total, baseline);
-                            }
-                            continue;
-                        }
-                        let resume = session.session_id.lock().unwrap().clone();
-                        if known_session != resume {
-                            known_session = resume;
-                            path = None;
-                            last = None;
-                            last_turn = None;
-                            last_total = None;
-                            baseline = Some(crate::provider_usage::TurnUsage::zero());
-                        }
-                        if path.is_none() && !known_session.is_empty() {
-                            path = crate::provider_usage::codex_session_file(&known_session);
-                        }
-                        let snapshot = path
-                            .as_deref()
-                            .and_then(|p| crate::provider_usage::codex_usage(p, started_at));
-                        if let Some(snapshot) =
-                            snapshot.filter(|s| last.as_ref() != Some(&s.context))
-                        {
-                            let elapsed_ms = completed_ms.unwrap_or_else(|| {
-                                started.elapsed().as_millis().min(u64::MAX as u128) as u64
-                            });
-                            let turn = snapshot
-                                .total
-                                .as_ref()
-                                .zip(baseline.as_ref())
-                                .map(|(total, baseline)| total.since(baseline, elapsed_ms));
-                            let state = app.state::<AgentState>();
-                            let sessions = state.sessions.lock().unwrap();
-                            if sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &session)) {
-                                {
-                                    let mut measured = measurement.lock().unwrap();
-                                    if !stdout_usage.load(Ordering::Relaxed) {
-                                        if let Some(usage) = turn.clone() {
-                                            measured.observe_usage(
-                                                usage,
-                                                "Codex retained session delta; launch baseline excludes earlier turns",
-                                            );
-                                        }
-                                    }
-                                }
-                                emit(
-                                    &app,
-                                    &id,
-                                    AgentEvent::Usage {
-                                        context: Some(snapshot.context.clone()),
-                                        turn: (!stdout_usage.load(Ordering::Relaxed))
-                                            .then(|| turn.clone())
-                                            .flatten(),
-                                    },
-                                );
-                            }
-                            last = Some(snapshot.context);
-                            last_total = snapshot.total;
-                            if turn.is_some() {
-                                last_turn = turn;
-                            }
-                        }
-                        if let Some(elapsed_ms) = completed_ms {
-                            if let Some(turn) = last_turn.as_mut() {
-                                turn.elapsed_ms = Some(elapsed_ms);
-                                let state = app.state::<AgentState>();
-                                let sessions = state.sessions.lock().unwrap();
-                                if !stdout_usage.load(Ordering::Relaxed)
-                                    && sessions.get(&id).is_some_and(|s| Arc::ptr_eq(s, &session))
-                                {
-                                    emit(
-                                        &app,
-                                        &id,
-                                        AgentEvent::Usage {
-                                            context: None,
-                                            turn: Some(turn.clone()),
-                                        },
-                                    );
-                                }
-                            }
-                            return (last_turn, last_total, baseline);
-                        }
-                    }
-                })
-            });
-        let mut supervisor = Supervisor::new(started);
-        let mut supervisor_failure = None;
-        let mut terminal_cleanup = false;
-        let mut exit = None;
-        let mut terminal = None;
-        let mut memory_filter = crate::memory::Filter::default();
-        let mut final_proposal = None;
-        let mut invalid_proposal = false;
-        let mut bot_output = crate::bot_actions::Output::default();
-        let mut final_action = None;
-        let mut invalid_action = false;
-        let mut answer = String::new();
-        let is_bot_run = id.starts_with("bot-run-");
-        let mut last_live_push = std::time::Instant::now()
-            .checked_sub(std::time::Duration::from_secs(2))
-            .unwrap_or_else(std::time::Instant::now);
-        let mut action_error = None;
-        let mut action_report = None;
-        let mut interaction_revision = u64::MAX;
-        let mut interaction_notified = std::collections::HashSet::new();
-        'reader: loop {
-            let batch = match output.poll() {
-                Ok(batch) => batch,
-                Err(error) => {
-                    supervisor_failure = Some(format!(
-                        "Could not read {} output: {error}. Check the Terminal view, then retry.",
-                        session.provider.label()
-                    ));
-                    break;
-                }
-            };
-            for line in batch.stderr {
-                if let Some(id) = &probe_id {
-                    for error in crate::workspace_access::error_evidence(id, &line) {
-                        probe_errors.lock().unwrap().insert(error.operation, error);
-                    }
-                }
-                if headless_permission_denied(&line) {
-                    permission_denied.store(true, Ordering::Relaxed);
-                }
-                let mut tail = stderr_tail.lock().unwrap();
-                tail.push(line.chars().take(4000).collect());
-                let len = tail.len();
-                if len > STDERR_TAIL_LINES {
-                    tail.drain(..len - STDERR_TAIL_LINES);
-                }
-            }
-            for line in batch.stdout {
-                if let Some(probe) = probe.as_mut() {
-                    probe.observe_line(session.provider, &line);
-                }
-                let events = if let Some(client) = control.as_mut() {
-                    match client.observe_line(&line) {
-                        Ok(events) => events,
-                        Err(error) => {
-                            if client.broker().snapshot().active {
-                                supervisor_failure = Some(error);
-                            }
-                            break 'reader;
-                        }
-                    }
-                } else {
-                    fold.fold_line(&line)
-                };
-                if let Some(client) = control.as_ref() {
-                    fold.session_id.clone_from(client.session_id());
-                    fold.run_id.clone_from(client.run_id());
-                    if let Some(effective) = client.effective() {
-                        session.access.lock().unwrap().restrictions = effective.clone();
-                    }
-                }
-                {
-                    let mut measured = measurement.lock().unwrap();
-                    let elapsed = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-                    if !events.is_empty() && measured.first_event_ms.is_none() {
-                        measured.first_event_ms = Some(elapsed);
-                    }
-                    if events.iter().any(
-                        |e| matches!(e, AgentEvent::AssistantDelta { text } if !text.is_empty()),
-                    ) && measured.first_output_ms.is_none()
-                    {
-                        measured.first_output_ms = Some(elapsed);
-                    }
-                    measured.elapsed_ms = elapsed;
-                }
-                if fold.run_id.is_some() {
-                    *muse_run.lock().unwrap() = fold.run_id.clone();
-                }
-                if let Some(resume_id) = &fold.session_id {
-                    let mut previous = session.session_id.lock().unwrap();
-                    let mut access = session.access.lock().unwrap();
-                    if access.observe_session(&previous, resume_id) {
-                        if let Some(probe) = probe.as_mut() {
-                            probe.report.revision = access.revision;
-                            access.agent = probe.report.clone();
-                        }
-                    }
-                    *previous = resume_id.clone();
-                    drop(access);
-                    drop(previous);
-                    app.state::<crate::history::HistoryState>()
-                        .resume_id(&id, resume_id);
-                }
-                for mut event in events {
-                    if let AgentEvent::Usage {
-                        turn: Some(usage), ..
-                    } = &mut event
-                    {
-                        // Exec completion describes this turn, including resume.
-                        // Session-log totals are only a fallback/live estimate.
-                        usage.elapsed_ms =
-                            Some(started.elapsed().as_millis().min(u64::MAX as u128) as u64);
-                        turn_usage = Some(usage.clone());
-                        let mut measured = measurement.lock().unwrap();
-                        stdout_usage.store(true, Ordering::Relaxed);
-                        measured.observe_usage(
-                            usage.clone(),
-                            "provider stdout completion/step counters",
-                        );
-                    }
-                    if matches!(&event, AgentEvent::ToolEnd { reason: Some(reason), .. } | AgentEvent::TurnEnd { reason: Some(reason), .. } if headless_permission_denied(reason))
-                    {
-                        permission_denied.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    if action_context.is_some() {
-                        if let AgentEvent::AssistantDelta { text } = &mut event {
-                            *text = bot_output.push(text);
-                            if text.is_empty() {
-                                continue;
-                            }
-                        }
-                        if let AgentEvent::TurnEnd {
-                            text: Some(text), ..
-                        } = &mut event
-                        {
-                            let mut output = crate::bot_actions::Output::default();
-                            let mut clean = output.push(text);
-                            clean.push_str(&output.finish());
-                            *text = clean;
-                            final_action = output.action;
-                            final_proposal = output.memory;
-                            invalid_action |= output.action_invalid;
-                            invalid_proposal |= output.memory_invalid;
-                        }
-                    } else if memory_mode != crate::memory::Capture::Manual {
-                        if let AgentEvent::AssistantDelta { text } = &mut event {
-                            *text = memory_filter.push(text);
-                            if text.is_empty() {
-                                continue;
-                            }
-                        }
-                        if let AgentEvent::TurnEnd {
-                            text: Some(text), ..
-                        } = &mut event
-                        {
-                            let (clean, proposal, invalid) = crate::memory::clean_final(text);
-                            *text = clean;
-                            final_proposal = proposal;
-                            invalid_proposal |= invalid;
-                        }
-                    }
-                    match &event {
-                        AgentEvent::AssistantDelta { text } => {
-                            if answer.len() < 16000 {
-                                answer.extend(text.chars().take(16000 - answer.len()));
-                            }
-                            if is_bot_run
-                                && last_live_push.elapsed() >= std::time::Duration::from_millis(600)
-                            {
-                                last_live_push = std::time::Instant::now();
-                                crate::automation::update_live(
-                                    &app,
-                                    &id,
-                                    Some("Writing response…"),
-                                    Some(&answer),
-                                );
-                            }
-                        }
-                        AgentEvent::ToolStart { name, detail, .. } if is_bot_run => {
-                            last_live_push = std::time::Instant::now();
-                            let status = detail
-                                .as_deref()
-                                .filter(|d| !d.trim().is_empty())
-                                .map(|d| format!("Running {name}: {d}"))
-                                .unwrap_or_else(|| format!("Running {name}…"));
-                            crate::automation::update_live(&app, &id, Some(&status), Some(&answer));
-                        }
-                        AgentEvent::ToolEnd { .. } if is_bot_run => {
-                            last_live_push = std::time::Instant::now();
-                            crate::automation::update_live(
-                                &app,
-                                &id,
-                                Some("Thinking…"),
-                                Some(&answer),
-                            );
-                        }
-                        AgentEvent::TurnEnd {
-                            text: Some(text), ..
-                        } if !text.is_empty() => answer = text.chars().take(16000).collect(),
-                        _ => {}
-                    }
-                    if matches!(event, AgentEvent::TurnEnd { .. }) {
-                        terminal = Some(event);
-                    } else if state.sessions.lock().ok().is_some_and(|sessions| {
-                        sessions
-                            .get(&id)
-                            .is_some_and(|current| Arc::ptr_eq(current, &session))
-                    }) {
-                        emit(&app, &id, event);
-                    }
-                }
-            }
-            if let Some(client) = control.as_mut() {
-                if client.broker().snapshot().active {
-                    if let Err(error) = client.poll() {
-                        supervisor_failure = Some(error);
-                        break;
-                    }
-                }
-                let snapshot = client.broker().snapshot();
-                if snapshot.revision != interaction_revision {
-                    let mut new_request = false;
-                    for request in snapshot
-                        .requests
-                        .iter()
-                        .filter(|request| request.status == "pending")
-                    {
-                        // Mark every pending request, not just the first new
-                        // one: `any` would short-circuit and re-notify later.
-                        new_request |=
-                            interaction_notified.insert((request.id.clone(), request.revision));
-                    }
-                    if new_request {
-                        crate::desktop::notify_turn(&app, &session.tab_id, "awaiting_review");
-                    }
-                    interaction_revision = snapshot.revision;
-                    publish_interactions(&app, &id, client.broker());
-                }
-            }
-            let waiting = control
-                .as_ref()
-                .is_some_and(|client| client.broker().waiting());
-            if waiting {
-                supervisor.warned = false;
-            }
-            let status = match child.status() {
-                Ok(status) => status,
-                Err(error) => {
-                    supervisor_failure = Some(format!(
-                        "Could not check {} process: {error}. Check the Terminal view, then retry.",
-                        session.provider.label()
-                    ));
-                    break;
-                }
-            };
-            if let child_process::Status::Exited(code) = status {
-                exit = Some(code);
-            }
-            match supervisor.observe(
-                std::time::Instant::now(),
-                batch.activity || waiting,
-                terminal.is_some() && control.as_ref().is_none_or(|client| client.settling()),
-                status,
-                output.closed(),
-            ) {
-                Supervision::Continue => {}
-                Supervision::Warn => {
-                    let sessions = state.sessions.lock().unwrap();
-                    if sessions
-                        .get(&id)
-                        .is_some_and(|live| Arc::ptr_eq(live, &session))
-                    {
-                        emit(&app, &id, AgentEvent::Notice {
-                            text: format!("No output from {} for 2 minutes — still waiting. You can stop the turn and retry, or check the Terminal view.", session.provider.label()),
-                        });
-                    }
-                }
-                Supervision::Expired => {
-                    supervisor_failure = Some(format!("{} produced no output for 10 minutes, so the turn was stopped. Check the Terminal view for sign-in or setup issues, then retry.", session.provider.label()));
-                    // This handle belongs to this turn, regardless of which
-                    // conversation is currently registered under the tab id.
-                    child.stop();
-                    if let Some(tools) = tools.as_ref() {
-                        tools.scope.revoked.store(true, Ordering::Relaxed);
-                    }
-                    // Drain buffered output before resolving status: a
-                    // completion racing with the timeout must still win.
-                    continue;
-                }
-                Supervision::Finish => {
-                    terminal_cleanup =
-                        status == child_process::Status::Running && terminal.is_some();
-                    break;
-                }
-            }
-            if !batch.activity {
-                std::thread::sleep(std::time::Duration::from_millis(PROCESS_POLL_MS));
-            }
-        }
-        // Closing this process's job also stops descendants after their
-        // parent has exited. Completion never waits for inherited pipe EOF.
-        child.stop();
-        if let Some(client) = control.as_ref() {
-            client
-                .broker()
-                .close("This turn has ended. Its requests can no longer be answered.");
-            publish_interactions(&app, &id, client.broker());
-        }
-        let headless_denial = session.provider == Provider::Antigravity
-            && permission_denied.load(std::sync::atomic::Ordering::Relaxed);
-        let policy_tool_events = if headless_denial {
-            fold.permission_denied()
-        } else {
-            vec![]
-        };
-        let probe_report = if let Some(mut probe) = probe {
-            if let Ok(errors) = probe_errors.lock() {
-                for error in errors.values() {
-                    probe.record_failure(error);
-                }
-            }
-            if headless_denial {
-                probe.permission_denied();
-            }
-            Some(probe.finish())
-        } else {
-            None
-        };
-        let restrictions = if session.provider == Provider::Codex {
-            let resume = session.session_id.lock().unwrap().clone();
-            Some(crate::workspace_access::codex_restrictions(&resume))
-        } else {
-            None
-        };
-        let turn_elapsed = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-        let _ = usage_stop.send(turn_elapsed);
-        if let Some(handle) = usage_handle {
-            if let Ok((usage, total, baseline)) = handle.join() {
-                if session.provider == Provider::Codex {
-                    if let Some(reported) = turn_usage.as_ref() {
-                        turn_usage = Some(crate::provider_usage::codex_completion(
-                            reported,
-                            total.as_ref(),
-                            baseline.as_ref(),
-                            turn_elapsed,
-                        ));
-                    } else {
-                        turn_usage = usage;
-                    }
-                } else if turn_usage.is_none() {
-                    turn_usage = usage;
-                }
-            }
-        }
-        if let Some(usage) = turn_usage.as_mut() {
-            usage.elapsed_ms = Some(turn_elapsed);
-        }
-        {
-            let mut measured = measurement.lock().unwrap();
-            measured.elapsed_ms = turn_elapsed;
-            measured.finished = true;
-            measured.counters = turn_usage.clone();
-            measured.counter_source = if turn_usage.is_none() { "not reported" } else {
-                match session.provider {
-                    Provider::Muse => "Muse retained session records; current session and root run only",
-                    Provider::Codex => "Codex completion or retained session delta; launch baseline excludes earlier turns",
-                    Provider::Claude => "Claude Code result usage for this turn",
-                    Provider::Antigravity => "Antigravity per-step provider accounting for this turn",
-                    Provider::Bonsai => "Bonsai local llama-server per-step accounting for this turn",
-                    Provider::OpenCode => "OpenCode step accounting for this turn",
-                    Provider::SubQ => "SubQ step accounting for this turn",
-                    Provider::MiMo => "MiMo Code step accounting for this turn",
-                    Provider::SillyTavern => "SillyTavern step accounting for this turn",
-                }
-            }.into();
-        }
-        drop(tools);
-        let tail = stderr_tail
-            .lock()
-            .ok()
-            .map(|tail| tail.join("\n"))
-            .filter(|tail| !tail.trim().is_empty());
-        terminal = Some(resolve_terminal(
-            session.provider,
-            terminal,
-            exit,
-            supervisor_failure,
-            terminal_cleanup,
-            tail,
-        ));
-        if session.provider == Provider::Antigravity {
-            mark_permission_blocked(
-                &mut terminal,
-                permission_denied.load(std::sync::atomic::Ordering::Relaxed),
-            );
-        }
-        if control.as_ref().is_some_and(|client| client.denied()) {
-            if let Some(AgentEvent::TurnEnd { status, reason, .. }) = terminal.as_mut() {
-                if status == "completed" {
-                    *status = "blocked".into();
-                    *reason = Some("A permission request was declined or cancelled. Review the partial work before continuing; queued and scheduled work is paused.".into());
-                }
-            }
-        }
-        drop(prompt);
-        if let Ok(mut prompt) = session.prompt.lock() {
-            prompt.take();
-        }
-        // Completion is visible only after the process is reaped and the
-        // next turn can be accepted. Keep registration locked through the
-        // terminal event so a competing phone/desktop send cannot overtake it.
-        let sessions = state.sessions.lock().unwrap();
-        let current = {
-            sessions
-                .get(&id)
-                .is_some_and(|current| Arc::ptr_eq(current, &session))
-        };
-        if let Ok(mut active) = session.child.lock() {
-            if active
-                .as_ref()
-                .is_some_and(|active| Arc::ptr_eq(active, &child))
-            {
-                active.take();
-            }
-        }
-        *session.running.lock().unwrap() = false;
-        {
-            let mut access = session.access.lock().unwrap();
-            if let Some(report) = probe_report {
-                access.agent = report;
-            }
-            if let Some(restrictions) = restrictions {
-                access.restrictions = restrictions;
-            }
-        }
-        let run_usage = turn_usage.clone();
-        let mut outcome = None;
-        if current {
-            emit(
-                &app,
-                &id,
-                AgentEvent::TurnMetrics {
-                    measurement: measurement.lock().unwrap().clone(),
-                },
-            );
-            emit(
-                &app,
-                &id,
-                AgentEvent::Usage {
-                    context: None,
-                    turn: Some(turn_usage.unwrap_or(crate::provider_usage::TurnUsage {
-                        elapsed_ms: Some(turn_elapsed),
-                        ..Default::default()
-                    })),
-                },
-            );
-            let tail = if action_context.is_some() {
-                bot_output.finish()
-            } else {
-                memory_filter.finish()
-            };
-            if !tail.is_empty() {
-                answer.push_str(&tail);
-                emit(&app, &id, AgentEvent::AssistantDelta { text: tail });
-            }
-            if !matches!(&terminal,Some(AgentEvent::TurnEnd{status,..}) if status=="completed") {
-                // A failed CLI may never have accepted its input. Re-send
-                // relevant context next time rather than trusting its history.
-                *session.memory.lock().unwrap() = crate::memory::Session::default();
-                *session.shared_memory.lock().unwrap() = crate::memory::Session::default();
-                *session.context_pack.lock().unwrap() = Default::default();
-            }
-            if matches!(&terminal,Some(AgentEvent::TurnEnd{status,..}) if status=="completed") {
-                let bad_memory =
-                    memory_filter.invalid || invalid_proposal || bot_output.memory_invalid;
-                if bad_memory {
-                    emit(
-                        &app,
-                        &id,
-                        AgentEvent::Notice {
-                            text: "An incomplete or oversized memory suggestion was skipped."
-                                .into(),
-                        },
-                    );
-                }
-                let valid_memory = !bad_memory;
-                if let Some(proposal) = final_proposal
-                    .or(bot_output.memory)
-                    .or(memory_filter.proposal)
-                    .filter(|_| valid_memory)
-                {
-                    let private = session
-                        .bot_id
-                        .as_ref()
-                        .map(|id| app.state::<crate::bots::Store>().memory(id))
-                        .transpose();
-                    let capture = private.and_then(|private| {
-                        let global = app.state::<crate::memory::Store>();
-                        private.as_deref().unwrap_or(&global).capture(
-                            &session.workspace.display().to_string(),
-                            &proposal,
-                            memory_mode,
-                            session.provider.label(),
-                        )
-                    });
-                    match capture {
-                        Ok(count) if count > 0 => {
-                            crate::memory::changed(&app);
-                            emit(&app,&id,AgentEvent::Notice{text:format!("{count} memory note(s) added to the vault. Open Memory to view them.")});
-                        }
-                        Err(error) => emit(
-                            &app,
-                            &id,
-                            AgentEvent::Notice {
-                                text: format!("Memory: {error}"),
-                            },
-                        ),
-                        _ => {}
-                    }
-                }
-                if let Some(context) = &action_context {
-                    // Prefer a complete, valid TurnEnd action if the provider
-                    // supplied one; otherwise fall back to the streamed parser.
-                    let chosen_action = if !invalid_action && final_action.is_some() {
-                        Ok(final_action)
-                    } else if invalid_action || bot_output.action_invalid {
-                        Err("Incomplete or duplicate bot actions were skipped. The board was not changed.".to_owned())
-                    } else {
-                        Ok(bot_output.action)
-                    };
-                    match chosen_action {
-                        Err(text) => {
-                            action_error = Some(text.clone());
-                            emit(&app, &id, AgentEvent::Notice { text });
-                        }
-                        Ok(Some(action)) => {
-                            let result = crate::bot_actions::apply(
-                                &app,
-                                &session.workspace.display().to_string(),
-                                &id,
-                                context,
-                                &action,
-                            );
-                            let text = match result {
-                                Ok(text) => {
-                                    action_report = Some(text.clone());
-                                    text
-                                }
-                                Err(e) => {
-                                    let text = format!("Bot actions: {e}");
-                                    action_error = Some(text.clone());
-                                    text
-                                }
-                            };
-                            emit(&app, &id, AgentEvent::Notice { text });
-                        }
-                        Ok(None) => {}
-                    }
-                }
-            }
-            for event in policy_tool_events {
-                emit(&app, &id, event);
-            }
-            if let Some(event) = terminal {
-                if matches!(&event, AgentEvent::TurnEnd { status, .. } if status != "completed") {
-                    let mut queue = session.queue.lock().unwrap();
-                    if !queue.items.is_empty() {
-                        queue.pause(
-                            "The previous response stopped or failed. Review it before resuming.",
-                        );
-                        emit(
-                            &app,
-                            &id,
-                            AgentEvent::QueueState {
-                                queue: queue.clone(),
-                                running: false,
-                            },
-                        );
-                    }
-                }
-                emit(&app, &id, event.clone());
-                if let AgentEvent::TurnEnd { status, reason, .. } = event {
-                    outcome = Some((status, reason));
-                }
-            }
-        }
-        drop(sessions);
-        if let Some((status, reason)) = outcome {
-            crate::desktop::notify_turn(&app, &session.tab_id, &status);
-            if let Err(error) = crate::automation::finish(
-                &app,
-                &id,
-                if action_error.is_some() {
-                    "review"
-                } else {
-                    &status
-                },
-                &answer,
-                action_error.or(action_report).or(reason),
-                run_usage.as_ref(),
-            ) {
-                emit(
-                    &app,
-                    &id,
-                    AgentEvent::Notice {
-                        text: format!("Could not finish the scheduled run: {error}"),
-                    },
-                );
-            }
-            if status == "completed" {
-                start_next(&app, &id);
-            }
-        }
-    });
 }
 
 /// Register a tab for headless turns, minting its stable muse session id
@@ -1666,9 +929,21 @@ pub fn agent_new(
                 .state::<crate::session_log::SessionLog>()
                 .replay(live_id, 0)
             {
-                let session_id = live.session_id.lock().unwrap().clone();
-                let yolo = live.access.lock().unwrap().requested;
-                let live_skills = live.skill_ids.lock().unwrap().clone();
+                let session_id = live
+                    .session_id
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                let yolo = live
+                    .access
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .requested;
+                let live_skills = live
+                    .skill_ids
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
                 return Ok(NewInfo {
                     live: Some(LiveInfo {
                         revision: replay.session.revision,
@@ -1678,7 +953,11 @@ pub fn agent_new(
                         skill_ids: live_skills.clone(),
                         queue: replay.session.queue,
                     }),
-                    bot: live.bot_identity.lock().unwrap().clone(),
+                    bot: live
+                        .bot_identity
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .clone(),
                     id: live_id.clone(),
                     session_id,
                     skill_ids: live_skills,
@@ -1830,22 +1109,41 @@ pub fn configure_session(
     if state.terminal_owns(session) {
         return Err("Close the continued terminal conversation before changing models.".into());
     }
-    if *session.running.lock().unwrap() {
+    if *session
+        .running
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
         return Err("Wait for the current response or stop it before changing models.".into());
     }
-    if !session.queue.lock().unwrap().items.is_empty() {
+    if !session
+        .queue
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .items
+        .is_empty()
+    {
         return Err("Finish or clear queued messages before changing models.".into());
     }
     options.validate(session.provider)?;
     let model_changed = {
-        let mut previous = session.options.lock().unwrap();
+        let mut previous = session
+            .options
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let changed = previous.model != options.model;
         *previous = options.clone();
         changed
     };
     if model_changed {
-        *session.measurement.lock().unwrap() = None;
-        *session.measurement_clock.lock().unwrap() = None;
+        *session
+            .measurement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *session
+            .measurement_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         emit(app, id, AgentEvent::UsageReset);
     }
     app.state::<crate::session_log::SessionLog>()
@@ -1884,7 +1182,10 @@ pub fn agent_configure_skills(
         .lock()
         .map_err(|_| "Agent state unavailable.")?;
     if let Some((_, session)) = configuration_target(&sessions, &tab_id, true) {
-        *session.skill_ids.lock().unwrap() = skill_ids.clone();
+        *session
+            .skill_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = skill_ids.clone();
         let _ = app.emit(
             "agent-skills",
             serde_json::json!({"tab_id": tab_id, "skill_ids": skill_ids}),
@@ -1899,7 +1200,13 @@ pub fn session_skill_ids(state: &AgentState, tab_id: &str) -> Vec<String> {
         return Vec::new();
     };
     configuration_target(&sessions, tab_id, false)
-        .map(|(_, session)| session.skill_ids.lock().unwrap().clone())
+        .map(|(_, session)| {
+            session
+                .skill_ids
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
+        })
         .unwrap_or_default()
 }
 
@@ -1938,18 +1245,39 @@ pub fn agent_check_access(
 }
 
 fn change_permissions(app: &AppHandle, id: &str, session: &AgentSession, yolo: bool) -> bool {
-    let mut resume = session.session_id.lock().unwrap();
-    let mut access = session.access.lock().unwrap();
+    let mut resume = session
+        .session_id
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut access = session
+        .access
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let changed = access.change(yolo, !resume.is_empty());
     if changed {
         *resume = String::new();
-        *session.memory.lock().unwrap() = Default::default();
-        *session.shared_memory.lock().unwrap() = Default::default();
-        *session.context_pack.lock().unwrap() = Default::default();
+        *session
+            .memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Default::default();
+        *session
+            .shared_memory
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Default::default();
+        *session
+            .context_pack
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Default::default();
         app.state::<crate::history::HistoryState>()
             .resume_id(id, &resume);
-        *session.measurement.lock().unwrap() = None;
-        *session.measurement_clock.lock().unwrap() = None;
+        *session
+            .measurement
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        *session
+            .measurement_clock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         emit(app, id, AgentEvent::UsageReset);
         emit(app, id, AgentEvent::Notice { text: format!("Permission mode is now {}. The next turn starts a fresh provider conversation; the visible transcript is retained, but previous provider context is not replayed. Workspace checks were invalidated. Run Test agent access to verify this mode.", crate::workspace_access::mode(yolo)) });
     }
@@ -1970,7 +1298,12 @@ pub fn session_yolo(app: &AppHandle, id: &str) -> bool {
     };
     sessions
         .get(id)
-        .map(|s| s.access.lock().unwrap().requested)
+        .map(|s| {
+            s.access
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .requested
+        })
         .unwrap_or(false)
 }
 
@@ -1991,10 +1324,20 @@ pub fn agent_set_permissions(
             "Close the continued terminal conversation before changing permissions.".into(),
         );
     }
-    if *session.running.lock().unwrap() {
+    if *session
+        .running
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    {
         return Err("Wait for the current turn or stop it before changing permissions.".into());
     }
-    if !session.queue.lock().unwrap().items.is_empty() {
+    if !session
+        .queue
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .items
+        .is_empty()
+    {
         return Err("Finish or clear queued messages before changing permissions.".into());
     }
     let changed = change_permissions(&app, &id, session, yolo);
@@ -2209,7 +1552,7 @@ fn send_inner(
         && state
             .terminal_leases
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .any(|(_, path)| {
                 std::fs::canonicalize(path).ok() == std::fs::canonicalize(&session.workspace).ok()
@@ -2221,7 +1564,10 @@ fn send_inner(
     }
     if sessions.iter().any(|(other_id, other)| {
         other_id != &id
-            && *other.running.lock().unwrap()
+            && *other
+                .running
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
             && std::fs::canonicalize(&other.workspace).ok()
                 == std::fs::canonicalize(&session.workspace).ok()
             && (managed || app.state::<crate::automation::Store>().managed(other_id))
@@ -2245,10 +1591,17 @@ fn send_inner(
         return Err(crate::workspace_access::PROFILE_ROOT_GUIDANCE.into());
     }
     let cli_path = provider.resolve().ok_or_else(|| provider.missing())?;
-    let session_id = session.session_id.lock().unwrap().clone();
+    let session_id = session
+        .session_id
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let workspace = &session.workspace;
     let probe = if check_access {
-        let mut access = session.access.lock().unwrap();
+        let mut access = session
+            .access
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         access.host = Some(crate::workspace_access::host_probe(workspace, true));
         let mut probe = crate::workspace_access::Probe::prepare(
             workspace,
@@ -2273,8 +1626,16 @@ fn send_inner(
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("failed to stage prompt: {e}"))?;
     }
-    let mut next_memory = session.memory.lock().unwrap().clone();
-    let mut next_shared = session.shared_memory.lock().unwrap().clone();
+    let mut next_memory = session
+        .memory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    let mut next_shared = session
+        .shared_memory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let memory_result = if let Some(probe) = &pending.probe {
         Ok((
             probe.prompt(provider),
@@ -2355,7 +1716,11 @@ fn send_inner(
     let skills_block = if check_access {
         String::new()
     } else {
-        let ids = session.skill_ids.lock().unwrap().clone();
+        let ids = session
+            .skill_ids
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         if ids.is_empty() {
             String::new()
         } else {
@@ -2375,7 +1740,11 @@ fn send_inner(
             context.block
         }
     };
-    let options = session.options.lock().unwrap().clone();
+    let options = session
+        .options
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let antigravity_guard = if session.provider == Provider::Antigravity && !check_access {
         "Provider response requirement: Always emit visible text in your final response to conclude a turn cleanly. Never end a turn with internal thinking alone or an empty message, as Antigravity's function-calling parser requires non-empty output.\n\n"
     } else {
@@ -2388,7 +1757,11 @@ fn send_inner(
     // Project Context Pack: host-built repo map/commands/git, re-sent only
     // when its hash changes (or every 8 turns). Models should not need to
     // hunt for this with search/read calls.
-    let mut next_pack = session.context_pack.lock().unwrap().clone();
+    let mut next_pack = session
+        .context_pack
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     let pack = if check_access {
         None
     } else {
@@ -2419,7 +1792,13 @@ fn send_inner(
             &options,
             source,
             yolo,
-            Some(session.access.lock().unwrap().value(false))
+            Some(
+                session
+                    .access
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .value(false)
+            )
         )
     );
     prepared = format!(
@@ -2474,28 +1853,50 @@ fn send_inner(
     )?;
     if let Some(tools) = tools.as_ref() {
         tools.configure(&mut cmd, provider)?;
-        *session.tool_scope.lock().unwrap() = Some(Arc::downgrade(&tools.scope));
+        *session
+            .tool_scope
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(&tools.scope));
     } else {
-        *session.tool_scope.lock().unwrap() = None;
+        *session
+            .tool_scope
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
     }
     // Registration is configuration work; reset the host clock immediately
     // before spawn so it measures the same interval used by tokenRate.
     let started = std::time::Instant::now();
     let started_at = chrono::Utc::now().timestamp_millis();
-    measurement.lock().unwrap().started_at_ms = started_at;
+    measurement
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .started_at_ms = started_at;
     if let Some(tools) = tools.as_ref() {
         tools.reset_clock(started);
     }
-    *session.measurement_clock.lock().unwrap() = Some(started);
-    *session.measurement.lock().unwrap() = Some(measurement.clone());
+    *session
+        .measurement_clock
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(started);
+    *session
+        .measurement
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(measurement.clone());
     let child = child_process::Child::spawn(&mut cmd).map_err(|e| {
         if let Some(probe) = pending.probe.as_mut() {
-            session.access.lock().unwrap().agent = probe.finish();
+            session
+                .access
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .agent = probe.finish();
         }
         format!("failed to launch `{}`: {e}", cli_path.display())
     })?;
     {
-        let mut access = session.access.lock().unwrap();
+        let mut access = session
+            .access
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         access.applied = Some(yolo);
         access.fresh_session_pending = false;
     }
@@ -2559,16 +1960,31 @@ fn send_inner(
                 crate::provider_control::Client::Claude(Box::new(claude))
             }
         };
-        *session.interactions.lock().unwrap() = Some(broker);
+        *session
+            .interactions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(broker);
 
         Some(client)
     } else {
-        *session.interactions.lock().unwrap() = None;
+        *session
+            .interactions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         None
     };
-    *session.memory.lock().unwrap() = next_memory;
-    *session.shared_memory.lock().unwrap() = next_shared;
-    *session.context_pack.lock().unwrap() = next_pack;
+    *session
+        .memory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next_memory;
+    *session
+        .shared_memory
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next_shared;
+    *session
+        .context_pack
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = next_pack;
     let stdout = child.stdout.take().ok_or_else(|| {
         let _ = child.kill();
         "could not capture agent output".to_string()
@@ -2594,7 +2010,10 @@ fn send_inner(
             .map_err(|_| "agent state is unavailable".to_string())? = Some(Arc::clone(&child));
     }
     if queued_id.is_some() {
-        let mut queue = session.queue.lock().unwrap();
+        let mut queue = session
+            .queue
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         queue.items.remove(0);
         emit(
             &app,
@@ -2607,7 +2026,10 @@ fn send_inner(
     }
     if let Some(bot) = bot {
         let identity = bot.identity();
-        let mut previous = session.bot_identity.lock().unwrap();
+        let mut previous = session
+            .bot_identity
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if previous.as_ref() != Some(&identity) {
             *previous = Some(identity.clone());
             emit(&app, &id, AgentEvent::BotIdentity { bot: identity });
@@ -2628,7 +2050,10 @@ fn send_inner(
         &app,
         &id,
         AgentEvent::TurnMetrics {
-            measurement: measurement.lock().unwrap().clone(),
+            measurement: measurement
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
         },
     );
     emit(
@@ -2645,7 +2070,12 @@ fn send_inner(
         emit(
             &app,
             &id,
-            AgentEvent::ContextPack { hash, bytes, files, cached },
+            AgentEvent::ContextPack {
+                hash,
+                bytes,
+                files,
+                cached,
+            },
         );
     }
     if !skipped_images.is_empty() {
@@ -2691,12 +2121,22 @@ fn send_inner(
 fn start_next(app: &AppHandle, id: &str) {
     let state = app.state::<AgentState>();
     let next = {
-        let sessions = state.sessions.lock().unwrap();
+        let sessions = state
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         sessions.get(id).and_then(|session| {
-            if *session.running.lock().unwrap() {
+            if *session
+                .running
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+            {
                 return None;
             }
-            let queue = session.queue.lock().unwrap();
+            let queue = session
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             (!queue.paused)
                 .then(|| queue.items.first().cloned())
                 .flatten()
@@ -2716,9 +2156,15 @@ fn start_next(app: &AppHandle, id: &str) {
         Some(next.id.clone()),
     ) {
         let sessions = app.state::<AgentState>();
-        let sessions = sessions.sessions.lock().unwrap();
+        let sessions = sessions
+            .sessions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(session) = sessions.get(id) {
-            let mut queue = session.queue.lock().unwrap();
+            let mut queue = session
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if !queue.paused && queue.items.first().is_some_and(|item| item.id == next.id) {
                 queue.pause(&format!("Could not start the queued message: {error}"));
                 emit(
@@ -2760,7 +2206,10 @@ pub fn queue_request(
             id,
             AgentEvent::QueueState {
                 queue: snapshot.clone(),
-                running: *session.running.lock().unwrap(),
+                running: *session
+                    .running
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
             },
         );
         snapshot
@@ -2787,7 +2236,10 @@ pub fn agent_stop(app: AppHandle, state: State<AgentState>, id: String) -> Resul
             .lock()
             .map_err(|_| "Agent state unavailable.")?;
         if let Some(session) = sessions.get(&id) {
-            let mut queue = session.queue.lock().unwrap();
+            let mut queue = session
+                .queue
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if !queue.items.is_empty() {
                 queue.pause("Stopped. Pending messages will wait until you resume the queue.");
                 emit(
@@ -2795,7 +2247,10 @@ pub fn agent_stop(app: AppHandle, state: State<AgentState>, id: String) -> Resul
                     &id,
                     AgentEvent::QueueState {
                         queue: queue.clone(),
-                        running: *session.running.lock().unwrap(),
+                        running: *session
+                            .running
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
                     },
                 );
             }
@@ -2828,553 +2283,7 @@ pub fn agent_destroy(app: AppHandle, state: State<AgentState>, id: String) -> Re
     Ok(())
 }
 
+mod turn;
+use turn::spawn_reader;
 #[cfg(test)]
-mod tests {
-    use super::{home_dir, resolve_workspace, safe_fragment};
-    #[test]
-    fn configuration_targets_latest_tab_owner_after_reload_and_preserves_exact_ids() {
-        use super::*;
-        let session = |tab: &str, registration| {
-            let workspace = std::path::PathBuf::from("project");
-            Arc::new(AgentSession {
-                measurement_clock: Mutex::new(None),
-                measurement: Mutex::new(None),
-                tool_scope: Mutex::new(None),
-                registration,
-                interactions: Mutex::new(None),
-                access: Mutex::new(AccessState::new(&workspace, Provider::Codex, Some(false))),
-                bot_id: None,
-                bot_identity: Mutex::new(None),
-                task_id: None,
-                shared_memory: Mutex::new(Default::default()),
-                tab_id: tab.into(),
-                session_id: Mutex::new(String::new()),
-                provider: Provider::Codex,
-                options: Mutex::new(RunOptions::default()),
-                skill_ids: Mutex::new(Vec::new()),
-                memory: Mutex::new(Default::default()),
-                context_pack: Mutex::new(Default::default()),
-                workspace,
-                child: Mutex::new(None),
-                running: Mutex::new(false),
-                queue: Mutex::new(crate::message_queue::Snapshot::default()),
-                prompt: Mutex::new(None),
-            })
-        };
-        let sessions = HashMap::from([
-            ("old-native-z".into(), session("desktop-tab", 1)),
-            ("current-native-a".into(), session("desktop-tab", 2)),
-            ("unrelated-native".into(), session("another-tab", 3)),
-        ]);
-        assert_eq!(
-            configuration_target(&sessions, "desktop-tab", true)
-                .unwrap()
-                .0,
-            "current-native-a"
-        );
-        assert_eq!(
-            configuration_target(&sessions, "old-native-z", false)
-                .unwrap()
-                .0,
-            "old-native-z"
-        );
-        assert!(configuration_target(&sessions, "missing", true).is_none());
-    }
-
-    #[test]
-    fn session_context_reports_actual_provider_and_requested_mode() {
-        use super::*;
-        let workspace = std::env::temp_dir();
-        let mut access = AccessState::new(&workspace, Provider::Muse, None);
-        access.requested = true;
-        let state = AgentState::default();
-        state.sessions.lock().unwrap().insert(
-            "native-1".into(),
-            Arc::new(AgentSession {
-                measurement_clock: Mutex::new(None),
-                measurement: Mutex::new(None),
-                tool_scope: Mutex::new(None),
-                registration: 0,
-                interactions: Mutex::new(None),
-                access: Mutex::new(access),
-                bot_id: None,
-                bot_identity: Mutex::new(None),
-                task_id: None,
-                shared_memory: Mutex::new(Default::default()),
-                tab_id: "tab".into(),
-                session_id: Mutex::new(String::new()),
-                provider: Provider::Muse,
-                options: Mutex::new(RunOptions::default()),
-                skill_ids: Mutex::new(Vec::new()),
-                memory: Mutex::new(Default::default()),
-                context_pack: Mutex::new(Default::default()),
-                workspace: workspace.clone(),
-                child: Mutex::new(None),
-                running: Mutex::new(false),
-                queue: Mutex::new(crate::message_queue::Snapshot::default()),
-                prompt: Mutex::new(None),
-            }),
-        );
-        assert_eq!(
-            state.session_context("native-1", &workspace),
-            Some((Provider::Muse, true))
-        );
-        assert_eq!(state.session_context("missing", &workspace), None);
-        let other = std::env::temp_dir().join(format!("velum-context-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&other).unwrap();
-        assert_eq!(state.session_context("native-1", &other), None);
-        std::fs::remove_dir(&other).unwrap();
-    }
-
-    #[test]
-    fn startup_and_installation_each_block_agent_work() {
-        let state = super::AgentState::default();
-        assert!(!state.work_blocked());
-        state.set_startup_pending(true);
-        assert!(state.startup_pending());
-        assert!(state.work_blocked());
-        state.begin_update().unwrap();
-        state.set_startup_pending(false);
-        assert!(state.work_blocked());
-        state.cancel_update();
-        assert!(!state.work_blocked());
-    }
-
-    #[test]
-    fn replacement_provider_thread_invalidates_evidence_without_changing_mode() {
-        let mut access = super::AccessState::new(
-            std::path::Path::new("project"),
-            crate::providers::Provider::Codex,
-            Some(false),
-        );
-        access.agent.checks[0].status = crate::workspace_access::Status::Pass;
-        assert!(!access.observe_session("", "first"));
-        assert!(!access.observe_session("first", "first"));
-        assert!(access.observe_session("first", "replacement"));
-        assert_eq!(access.revision, 1);
-        assert_eq!(access.applied, Some(false));
-        assert!(access
-            .agent
-            .checks
-            .iter()
-            .all(|c| c.status == crate::workspace_access::Status::Untested));
-        assert_eq!(access.restrictions["status"], "untested");
-    }
-    #[test]
-    fn permission_changes_invalidate_and_require_fresh_provider_session() {
-        let mut access = super::AccessState::new(
-            std::path::Path::new("project"),
-            crate::providers::Provider::Codex,
-            Some(false),
-        );
-        assert!(!access.change(false, true));
-        assert!(access.change(true, true));
-        assert_eq!(access.revision, 1);
-        assert_eq!(access.applied, None);
-        assert!(
-            !access.change(true, true),
-            "A pending fresh Muse ID must not reset twice"
-        );
-        assert!(access
-            .agent
-            .checks
-            .iter()
-            .all(|c| c.status == crate::workspace_access::Status::Untested));
-        access.applied = Some(true);
-        assert!(!access.change(true, true));
-        assert!(access.change(false, true));
-        assert_eq!(access.revision, 2);
-        let mut restored = super::AccessState::new(
-            std::path::Path::new("project"),
-            crate::providers::Provider::Codex,
-            None,
-        );
-        assert!(
-            restored.change(false, true),
-            "Legacy session with unknown mode must not silently resume"
-        );
-    }
-    #[test]
-    fn new_muse_id_does_not_report_a_permission_change_before_first_turn() {
-        let mut fresh = super::AccessState::new(
-            std::path::Path::new("project"),
-            crate::providers::Provider::Muse,
-            None,
-        );
-        fresh.fresh_session_pending = true;
-        assert!(!fresh.change(false, true));
-        assert_eq!(fresh.revision, 0);
-        assert!(fresh.change(true, true));
-    }
-    fn build_exec_command(path: &std::path::Path, yolo: bool) -> std::process::Command {
-        crate::providers::exec_command(
-            crate::providers::Provider::Muse,
-            path,
-            "session",
-            std::path::Path::new("."),
-            std::path::Path::new("prompt.txt"),
-            yolo,
-            &crate::provider_models::RunOptions::default(),
-        )
-        .unwrap()
-    }
-    use std::path::Path;
-
-    #[test]
-    fn headless_denial_overrides_success_but_preserves_stop_and_partial_output() {
-        use super::{headless_permission_denied, mark_permission_blocked};
-        use crate::events::AgentEvent;
-        assert!(headless_permission_denied("a tool required the command permission that headless mode cannot prompt for, so it was auto-denied"));
-        assert!(!headless_permission_denied("Access denied (os error 5)"));
-        assert!(!headless_permission_denied("Permission check passed"));
-        let mut event = Some(AgentEvent::TurnEnd {
-            status: "completed".into(),
-            text: Some("Partial answer".into()),
-            reason: None,
-        });
-        mark_permission_blocked(&mut event, true);
-        assert!(
-            matches!(&event, Some(AgentEvent::TurnEnd { status, text: Some(text), reason: Some(reason) }) if status == "blocked" && text == "Partial answer" && reason.contains("/permissions") && reason.contains("permissions.allow") && reason.contains("command(...)"))
-        );
-        let mut stopped = Some(AgentEvent::TurnEnd {
-            status: "cancelled".into(),
-            text: None,
-            reason: None,
-        });
-        mark_permission_blocked(&mut stopped, true);
-        assert!(
-            matches!(stopped, Some(AgentEvent::TurnEnd { status, .. }) if status == "cancelled")
-        );
-    }
-
-    #[test]
-    fn tab_id_is_sanitized_for_filenames() {
-        assert_eq!(safe_fragment("abc-123_X"), "abc-123_X");
-        assert_eq!(safe_fragment("a/b\\c:d"), "a_b_c_d");
-    }
-
-    #[test]
-    fn workspace_defaults_to_home() {
-        assert_eq!(resolve_workspace(None).unwrap(), home_dir());
-        assert_eq!(resolve_workspace(Some(String::new())).unwrap(), home_dir());
-        assert_eq!(
-            resolve_workspace(Some("   ".to_owned())).unwrap(),
-            home_dir()
-        );
-    }
-
-    #[test]
-    fn workspace_accepts_existing_dirs_only() {
-        let tmp = std::env::temp_dir();
-        assert_eq!(
-            std::fs::canonicalize(resolve_workspace(Some(tmp.display().to_string())).unwrap())
-                .unwrap(),
-            std::fs::canonicalize(&tmp).unwrap()
-        );
-        let missing = tmp.join(format!(
-            "velum-code-no-such-workspace-{}",
-            std::process::id()
-        ));
-        assert!(resolve_workspace(Some(missing.display().to_string())).is_err());
-        let probe = tmp.join(format!("velum-code-ws-probe-{}", std::process::id()));
-        std::fs::write(&probe, b"probe").unwrap();
-        assert!(resolve_workspace(Some(probe.display().to_string())).is_err());
-        let _ = std::fs::remove_file(&probe);
-    }
-
-    #[test]
-    fn muse_launches_the_bidirectional_host() {
-        let cmd = build_exec_command(Path::new("muse"), false);
-        let args: Vec<_> = cmd.get_args().collect();
-        assert_eq!(args, [std::ffi::OsStr::new("serve")]);
-    }
-
-    fn has_yolo(cmd: &std::process::Command) -> bool {
-        cmd.get_args().any(|a| a == "--disable-sandbox")
-            && cmd.get_args().any(|a| a == "--trust-workspace")
-    }
-
-    #[test]
-    fn muse_yolo_host_flags_survive_script_shims() {
-        let plain = build_exec_command(Path::new("muse"), true);
-        assert!(has_yolo(&plain));
-        let plain = build_exec_command(Path::new("muse"), false);
-        assert!(!has_yolo(&plain));
-        // Script shims wrap in an interpreter; the flag must survive that too.
-        let shim = build_exec_command(Path::new("muse.cmd"), true);
-        assert!(has_yolo(&shim));
-        let shim = build_exec_command(Path::new("muse.cmd"), false);
-        assert!(!has_yolo(&shim));
-    }
-
-    #[test]
-    fn silence_policy_warns_then_expires() {
-        use super::*;
-        assert_eq!(silence_state(0), Silence::Active);
-        assert_eq!(silence_state(SILENCE_WARN_MS - 1), Silence::Active);
-        assert_eq!(silence_state(SILENCE_WARN_MS), Silence::Warn);
-        assert_eq!(silence_state(SILENCE_FAIL_MS - 1), Silence::Warn);
-        assert_eq!(silence_state(SILENCE_FAIL_MS), Silence::Expired);
-        assert_eq!(silence_state(u64::MAX), Silence::Expired);
-        const { assert!(SILENCE_WARN_MS < SILENCE_FAIL_MS) };
-    }
-
-    #[test]
-    fn human_review_keeps_the_watchdog_alive_but_still_allows_stop() {
-        use super::*;
-        let started = std::time::Instant::now();
-        let reviewed = started + std::time::Duration::from_secs(3_600);
-        let mut supervisor = Supervisor::new(started);
-        assert_eq!(
-            supervisor.observe(reviewed, true, false, child_process::Status::Running, false),
-            Supervision::Continue
-        );
-        assert_eq!(
-            supervisor.observe(
-                reviewed + std::time::Duration::from_millis(SILENCE_FAIL_MS),
-                false,
-                false,
-                child_process::Status::Running,
-                false
-            ),
-            Supervision::Expired
-        );
-        assert_eq!(
-            supervisor.observe(reviewed, true, false, child_process::Status::Stopped, true),
-            Supervision::Finish
-        );
-    }
-
-    #[test]
-    fn supervisor_handles_exit_and_stop_without_waiting_for_inherited_pipe_eof() {
-        use super::*;
-        let started = std::time::Instant::now();
-        for status in [
-            child_process::Status::Exited(Some(0)),
-            child_process::Status::Stopped,
-        ] {
-            let mut supervisor = Supervisor::new(started);
-            assert_eq!(
-                supervisor.observe(started, false, false, status, false),
-                Supervision::Continue
-            );
-            assert_eq!(
-                supervisor.observe(
-                    started + std::time::Duration::from_millis(OUTPUT_DRAIN_MS),
-                    false,
-                    false,
-                    status,
-                    false
-                ),
-                Supervision::Finish
-            );
-        }
-    }
-
-    #[test]
-    fn supervisor_checks_silence_even_after_pipe_eof_and_accepts_output_at_the_deadline() {
-        use super::*;
-        let started = std::time::Instant::now();
-        let mut supervisor = Supervisor::new(started);
-        let running = child_process::Status::Running;
-        let warning = started + std::time::Duration::from_millis(SILENCE_WARN_MS);
-        assert_eq!(
-            supervisor.observe(warning, false, false, running, true),
-            Supervision::Warn
-        );
-        assert_eq!(
-            supervisor.observe(warning, false, false, running, true),
-            Supervision::Continue
-        );
-        let deadline = started + std::time::Duration::from_millis(SILENCE_FAIL_MS);
-        assert_eq!(
-            supervisor.observe(deadline, true, false, running, false),
-            Supervision::Continue
-        );
-        assert_eq!(
-            supervisor.observe(
-                deadline + std::time::Duration::from_millis(SILENCE_FAIL_MS),
-                false,
-                false,
-                running,
-                true
-            ),
-            Supervision::Expired
-        );
-    }
-
-    #[test]
-    fn terminal_event_bounds_cleanup_of_a_process_that_never_exits() {
-        use super::*;
-        let started = std::time::Instant::now();
-        let mut supervisor = Supervisor::new(started);
-        assert_eq!(
-            supervisor.observe(started, true, true, child_process::Status::Running, false),
-            Supervision::Continue
-        );
-        assert_eq!(
-            supervisor.observe(
-                started + std::time::Duration::from_millis(OUTPUT_DRAIN_MS),
-                false,
-                true,
-                child_process::Status::Running,
-                false
-            ),
-            Supervision::Finish
-        );
-    }
-
-    #[test]
-    fn a_completion_read_during_timeout_cleanup_keeps_its_status_and_answer() {
-        use super::*;
-        let completed = || {
-            Some(AgentEvent::TurnEnd {
-                status: "completed".into(),
-                text: Some("Finished answer".into()),
-                reason: None,
-            })
-        };
-        for (timeout, cleanup) in [(Some("Timeout".to_owned()), false), (None, true)] {
-            let terminal =
-                resolve_terminal(Provider::Muse, completed(), None, timeout, cleanup, None);
-            assert!(
-                matches!(terminal, AgentEvent::TurnEnd { status, text: Some(text), reason: None } if status == "completed" && text == "Finished answer")
-            );
-        }
-        let stopped = resolve_terminal(Provider::Muse, completed(), None, None, false, None);
-        assert!(matches!(stopped, AgentEvent::TurnEnd { status, .. } if status == "cancelled"));
-        let exited = resolve_terminal(
-            Provider::Muse,
-            completed(),
-            Some(Some(1)),
-            Some("Timeout".into()),
-            false,
-            None,
-        );
-        assert!(matches!(exited, AgentEvent::TurnEnd { status, .. } if status == "failed"));
-    }
-
-    #[test]
-    fn a_silent_turn_fails_and_provider_failures_survive_terminal_cleanup() {
-        use super::*;
-        let terminal = resolve_terminal(
-            Provider::Muse,
-            None,
-            None,
-            Some("No output for 10 minutes".into()),
-            false,
-            None,
-        );
-        assert!(
-            matches!(terminal, AgentEvent::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason == "No output for 10 minutes")
-        );
-        let failed = Some(AgentEvent::TurnEnd {
-            status: "failed".into(),
-            text: None,
-            reason: Some("Provider failure".into()),
-        });
-        let terminal = resolve_terminal(Provider::Muse, failed, None, None, true, None);
-        assert!(
-            matches!(terminal, AgentEvent::TurnEnd { status, reason: Some(reason), .. } if status == "failed" && reason == "Provider failure")
-        );
-    }
-
-    /// Stopping a turn must terminate the whole shim chain (`cmd` ->
-    /// grandchild), not just the direct child, or survivors hold stdout open
-    /// and the turn never ends. Spawns a real `cmd /C ping` chain, kills it,
-    /// and asserts our pings are gone while pre-existing ones survive.
-    /// Flake note: concurrent `ping.exe` churn on the machine inside the
-    /// ~3s test window could confuse the baseline; pings are rare enough
-    /// that this is accepted (the poll window right after spawn is ~300ms).
-    #[cfg(windows)]
-    #[test]
-    fn kill_tree_terminates_descendants() {
-        use std::collections::HashSet;
-        use std::process::{Command, Stdio};
-
-        fn ping_pids() -> HashSet<u32> {
-            let out = Command::new("tasklist")
-                .args(["/FI", "IMAGENAME eq ping.exe", "/FO", "CSV", "/NH"])
-                .stdin(Stdio::null())
-                .stdout(std::process::Stdio::piped())
-                .stderr(Stdio::null())
-                .output();
-            let mut pids = HashSet::new();
-            if let Ok(out) = out {
-                for line in String::from_utf8_lossy(&out.stdout).lines() {
-                    // "ping.exe","1234","Console","1","8,192 K"
-                    if let Some(pid) = line.split("\",\"").nth(1) {
-                        if let Ok(pid) = pid.trim_matches('"').parse::<u32>() {
-                            pids.insert(pid);
-                        }
-                    }
-                }
-            }
-            pids
-        }
-
-        let before = ping_pids();
-        let child = crate::child_process::Child::spawn(
-            Command::new("cmd")
-                .args(["/C", "ping -n 30 127.0.0.1 > NUL"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null()),
-        )
-        .expect("spawn shim chain");
-        // Catch the grandchild the moment it appears (tight window keeps
-        // foreign pings out of our set).
-        let mut ours = HashSet::new();
-        for _ in 0..30 {
-            ours = ping_pids().difference(&before).copied().collect();
-            if !ours.is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-        assert!(!ours.is_empty(), "grandchild ping never appeared");
-        drop(child);
-        std::thread::sleep(std::time::Duration::from_secs(2));
-        let after = ping_pids();
-        assert!(
-            ours.iter().all(|p| !after.contains(p)),
-            "grandchild survived tree kill: {after:?}"
-        );
-        assert!(
-            before.iter().all(|p| after.contains(p)),
-            "pre-existing ping reaped: {after:?}"
-        );
-    }
-
-    #[test]
-    fn attachment_decodes_base64_and_saves_photo_safely() {
-        use super::*;
-        // Test base64 decoder with padding
-        let data = "SGVsbG8gVmVsdW0gUGhvdG8h"; // "Hello Velum Photo!"
-        let decoded = decode_base64(data).unwrap();
-        assert_eq!(String::from_utf8_lossy(&decoded), "Hello Velum Photo!");
-
-        // Test with data URL prefix
-        let data_url = format!("data:image/png;base64,{data}");
-        let temp_ws = std::env::temp_dir().join(format!("velum-ws-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&temp_ws).unwrap();
-
-        let att = agent_save_attachment(
-            Some(temp_ws.to_string_lossy().to_string()),
-            "my test image.png".into(),
-            data_url,
-        )
-        .unwrap();
-
-        assert_eq!(att.mime_type, "image/png");
-        assert!(att.name.starts_with("mytestimage_"));
-        assert!(att.name.ends_with(".png"));
-        assert!(att.relative_path.starts_with(".attachments/"));
-        assert!(std::path::Path::new(&att.path).is_file());
-
-        let read_back = std::fs::read(&att.path).unwrap();
-        assert_eq!(read_back, decoded);
-
-        let _ = std::fs::remove_dir_all(&temp_ws);
-    }
-}
+mod tests;

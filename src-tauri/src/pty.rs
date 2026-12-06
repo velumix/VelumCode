@@ -244,7 +244,9 @@ impl PtyState {
                 exit_code: None,
             };
         };
-        let b = buffer.lock().unwrap();
+        let b = buffer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let screen_ref = b.parser.screen();
         let (cursor_row, cursor_col) = screen_ref.cursor_position();
         let chunks = b
@@ -373,7 +375,10 @@ pub(crate) fn build_command_with_args(muse_path: &Path, args: &[String]) -> Comm
                 "$cliArgs = @(ConvertFrom-Json -InputObject $env:VELUM_CLI_ARGS); & $env:MUSE_CODE_CLI @cliArgs; exit $LASTEXITCODE",
             ]);
             cmd.env("MUSE_CODE_CLI", muse_path);
-            cmd.env("VELUM_CLI_ARGS", serde_json::to_string(args).unwrap());
+            cmd.env(
+                "VELUM_CLI_ARGS",
+                serde_json::to_string(args).unwrap_or_else(|_| "[]".into()),
+            );
             cmd
         }
         _ => {
@@ -398,15 +403,17 @@ pub(crate) fn resolve_shell(shell: &str) -> (String, Vec<String>, String) {
             .map(|p| p.display().to_string())
     };
     let pwsh = || on_path("pwsh.exe").or_else(|| on_path("pwsh"));
-    let powershell = || {
-        on_path("powershell.exe").unwrap_or_else(|| "powershell.exe".into())
-    };
+    let powershell = || on_path("powershell.exe").unwrap_or_else(|| "powershell.exe".into());
     match shell {
         "pwsh" => match pwsh() {
             Some(p) => (p, vec!["-NoLogo".into()], "PowerShell 7".into()),
             None => {
                 let p = powershell();
-                (p, vec!["-NoLogo".into()], "Windows PowerShell (pwsh not found)".into())
+                (
+                    p,
+                    vec!["-NoLogo".into()],
+                    "Windows PowerShell (pwsh not found)".into(),
+                )
             }
         },
         "cmd" => (
@@ -660,9 +667,10 @@ fn spawn_session(
         .sessions
         .lock()
         .map_err(|_| "terminal state is unavailable".to_string())?;
-    let child = Arc::new(Mutex::new(Some(pair.slave.spawn_command(cmd).map_err(
-        |e| format!("failed to launch `{program_label}`: {e}"),
-    )?)));
+    let child =
+        Arc::new(Mutex::new(Some(pair.slave.spawn_command(cmd).map_err(
+            |e| format!("failed to launch `{program_label}`: {e}"),
+        )?)));
     sessions.insert(
         id.clone(),
         PtySession {

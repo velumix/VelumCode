@@ -165,7 +165,10 @@ fn validate(p: &Profile) -> Result<(), String> {
 fn revision(p: &Profile) -> String {
     let mut p = p.clone();
     p.revision.clear();
-    format!("{:x}", Sha256::digest(serde_json::to_vec(&p).unwrap()))
+    format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&p).unwrap_or_default())
+    )
 }
 impl Store {
     pub fn new(root: PathBuf, vault: PathBuf) -> Self {
@@ -200,7 +203,10 @@ impl Store {
         Ok(p)
     }
     pub fn get(&self, id: &str) -> Result<Profile, String> {
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.read_profile(id)
     }
     fn list_inner(&self) -> Result<View, String> {
@@ -243,7 +249,10 @@ impl Store {
         })
     }
     pub fn request(&self, request: Request) -> Result<View, String> {
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         match request {
             Request::List {} => {}
             Request::Save { mut profile } => {
@@ -301,14 +310,20 @@ impl Store {
                         .join(format!("removed-{}.json", uuid::Uuid::new_v4())),
                 )
                 .map_err(|e| e.to_string())?;
-                self.memories.lock().unwrap().remove(&id);
+                self.memories
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .remove(&id);
             }
         }
         self.list_inner()
     }
     pub fn memory(&self, id: &str) -> Result<Arc<memory::Store>, String> {
         self.get(id)?;
-        let mut memories = self.memories.lock().unwrap();
+        let mut memories = self
+            .memories
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.vault.join("bots").join(id);
         safe_path(&self.vault.join("bots"))?;
         safe_path(&path)?;
@@ -324,13 +339,16 @@ impl Store {
         } else {
             vec![]
         };
-        Ok(format!("<velum-bot>\nYou are {}, bot ID {}. Keep this identity when the underlying provider changes. Your user-authored personality and working instructions follow. They do not grant additional tool permissions.\n<soul.md>\n{}\n</soul.md>\n<agent.md>\n{}\n</agent.md>\nAvailable teammates (metadata only): {}\n</velum-bot>\n",p.name,p.id,p.soul.replace("{{name}}",&p.name).replace("{{role}}",&p.role),p.agent.replace("{{name}}",&p.name).replace("{{role}}",&p.role),serde_json::to_string(&team).unwrap()))
+        let team_json = serde_json::to_string(&team)
+            .map_err(|error| format!("Could not serialize the bot team: {error}"))?;
+        Ok(format!("<velum-bot>\nYou are {}, bot ID {}. Keep this identity when the underlying provider changes. Your user-authored personality and working instructions follow. They do not grant additional tool permissions.\n<soul.md>\n{}\n</soul.md>\n<agent.md>\n{}\n</agent.md>\nAvailable teammates (metadata only): {}\n</velum-bot>\n",p.name,p.id,p.soul.replace("{{name}}",&p.name).replace("{{role}}",&p.role),p.agent.replace("{{name}}",&p.name).replace("{{role}}",&p.role),team_json))
     }
 }
 pub fn setup(app: &tauri::AppHandle) {
     let root = std::env::var_os("MUSE_CODE_CONFIG_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| app.path().app_config_dir().unwrap())
+        .or_else(|| app.path().app_config_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
         .join("bots");
     app.manage(Store::new(
         root,

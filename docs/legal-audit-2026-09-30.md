@@ -91,6 +91,6 @@ execution in their intended build environment before relying on a new installer.
   final packaged artifacts, including notices/source availability.
 
 At completion of this source audit, the installed app had not yet been replaced.
-The subsequent [installation record](qa-legal-install-2026-09-30.md) documents the
+The subsequent [installation record](qa/qa-legal-install-2026-09-30.md) documents the
 successful rebuild, replacement and resource verification. Earlier archived
 binaries retain their original contents. See the [release guide](legal-release.md).

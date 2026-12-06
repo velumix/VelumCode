@@ -254,6 +254,39 @@ fn handoff_automatic(existing: Option<&automation::Assignment>, target: &bots::P
     existing.map(|a| a.automatic).unwrap_or(target.automatic)
 }
 
+/// Handoff trail bounds. A chain is limited to four handoffs, so four entries
+/// cover it; the byte limit keeps the prompt small when summaries are long.
+const HANDOFF_TRAIL_LIMIT: usize = 4000;
+const HANDOFF_TRAIL_ENTRIES: usize = 4;
+
+/// Append a handoff note to the trail a bot received. The newest notes win
+/// when the trail outgrows its limit, so a bot returning to a task still sees
+/// the most recent context instead of losing it to an old note.
+fn compose_handoff(prior: &str, next: &str) -> String {
+    let mut entries: Vec<&str> = prior
+        .split("\n---\n")
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    let next = next.trim();
+    if !next.is_empty() {
+        entries.push(next);
+    }
+    if entries.len() > HANDOFF_TRAIL_ENTRIES {
+        entries.drain(..entries.len() - HANDOFF_TRAIL_ENTRIES);
+    }
+    let mut trail = entries.join("\n---\n");
+    if trail.len() > HANDOFF_TRAIL_LIMIT {
+        let keep = HANDOFF_TRAIL_LIMIT - "…\n".len();
+        let mut start = trail.len() - keep;
+        while !trail.is_char_boundary(start) {
+            start += 1;
+        }
+        trail = format!("…\n{}", &trail[start..]);
+    }
+    trail
+}
+
 fn is_interactive(task_id: &Option<String>) -> bool {
     task_id.is_none()
 }
@@ -465,7 +498,9 @@ fn apply_to_board(
                     || title.chars().count() > 160
                     || title.chars().any(char::is_control)
                 {
-                    return Err("Use a title up to 160 characters without control characters.".into());
+                    return Err(
+                        "Use a title up to 160 characters without control characters.".into(),
+                    );
                 }
                 if details.chars().count() > 8000 {
                     return Err("Details exceed 8,000 characters.".into());
@@ -603,7 +638,10 @@ fn apply_to_board(
                 card.column = "backlog".into();
                 card.last_summary = format!("{} → {}: {text}", profile.name, next.name);
                 card.last_run = Some(session_id.into());
-                handoff = Some((card.id.clone(), text));
+                handoff = Some((
+                    card.id.clone(),
+                    format!("{} → {}: {text}", profile.name, next.name),
+                ));
             }
             Action::Delegate {
                 title,
@@ -635,7 +673,7 @@ fn apply_to_board(
                     last_run: Some(session_id.into()),
                     ..Default::default()
                 });
-                handoff = Some((id, text));
+                handoff = Some((id, format!("{} → {}: {text}", profile.name, next.name)));
             }
         }
     }
@@ -660,8 +698,16 @@ pub fn apply(
         .state::<kanban::Store>()
         .request(workspace, kanban::Request::Load {})?;
     let chain = automation::chain(app, session_id);
-    let (count, handoff) =
-        apply_to_board(&mut board, &bots_store, &profile, session_id, context, chain, json)?;
+    let prior = automation::run_handoff(app, session_id);
+    let (count, handoff) = apply_to_board(
+        &mut board,
+        &bots_store,
+        &profile,
+        session_id,
+        context,
+        chain,
+        json,
+    )?;
     let updated = app.state::<kanban::Store>().request(
         workspace,
         kanban::Request::Replace {
@@ -677,7 +723,14 @@ pub fn apply(
         let _ = app.emit("kanban-changed", workspace);
     }
     if let Some((id, text)) = handoff {
-        automation::handoff(app, workspace, &id, &text, chain + 1).map_err(|e| {
+        automation::handoff(
+            app,
+            workspace,
+            &id,
+            &compose_handoff(&prior, &text),
+            chain + 1,
+        )
+        .map_err(|e| {
             format!("The board was updated, but the handoff schedule could not be saved: {e}")
         })?;
     }
@@ -859,6 +912,34 @@ mod tests {
     }
 
     #[test]
+    fn handoff_trail_keeps_recent_notes_within_the_size_limit() {
+        let first = compose_handoff("", "A → B: first");
+        assert_eq!(first, "A → B: first");
+        assert_eq!(
+            compose_handoff(&first, "B → A: second"),
+            "A → B: first\n---\nB → A: second"
+        );
+        // Older entries are dropped once the trail holds more than the chain cap.
+        let long = (1..=6)
+            .map(|i| format!("note {i}"))
+            .collect::<Vec<_>>()
+            .join("\n---\n");
+        let trail = compose_handoff(&long, "note 7");
+        assert!(!trail.contains("note 3"));
+        assert!(trail.ends_with("note 7"));
+        // An oversized note keeps its newest end instead of its oldest.
+        let oversized = format!("{}END", "x".repeat(HANDOFF_TRAIL_LIMIT * 2));
+        let trimmed = compose_handoff("", &oversized);
+        assert!(trimmed.len() <= HANDOFF_TRAIL_LIMIT);
+        assert!(trimmed.ends_with("END"));
+        // Multi-byte characters are never split at the truncation point.
+        let unicode = "→".repeat(HANDOFF_TRAIL_LIMIT);
+        let trimmed = compose_handoff("", &unicode);
+        assert!(trimmed.len() <= HANDOFF_TRAIL_LIMIT);
+        assert!(trimmed.chars().all(|c| c == '→' || c == '…' || c == '\n'));
+    }
+
+    #[test]
     fn interactive_bots_control_full_board_scheduled_runs_stay_scoped() {
         let root = std::env::temp_dir().join(format!("velum-full-board-{}", uuid::Uuid::new_v4()));
         let store = bots::Store::new(root.join("bots"), root.join("vault"));
@@ -980,13 +1061,23 @@ mod tests {
         assert!(handoff.is_none());
         assert_eq!(board.cards.len(), 3); // c_neon + 2 created
         assert_eq!(board.trash.len(), 2); // c_other + c_done
-        assert!(board.trash.iter().any(|e| e.card.id == c_other.id && e.card.last_summary == "Removed stale card"));
-        assert!(board.trash.iter().any(|e| e.card.id == c_done.id && e.card.last_summary == "Cleared completed tasks"));
+        assert!(board
+            .trash
+            .iter()
+            .any(|e| e.card.id == c_other.id && e.card.last_summary == "Removed stale card"));
+        assert!(board
+            .trash
+            .iter()
+            .any(|e| e.card.id == c_done.id && e.card.last_summary == "Cleared completed tasks"));
         let follow_up = board.cards.iter().find(|c| c.title == "Follow-up").unwrap();
         assert_eq!(follow_up.column, "progress");
         assert_eq!(follow_up.priority, "high");
         assert_eq!(follow_up.assignment.as_ref().unwrap().bot_id, neon.id);
-        let unassigned = board.cards.iter().find(|c| c.title == "Unassigned note").unwrap();
+        let unassigned = board
+            .cards
+            .iter()
+            .find(|c| c.title == "Unassigned note")
+            .unwrap();
         assert!(unassigned.assignment.is_none());
 
         // Reject handing off and deleting the same card in one batch.
@@ -1026,7 +1117,10 @@ mod tests {
         .unwrap();
         assert!(board.cards.is_empty());
         assert_eq!(board.trash.len(), 5);
-        assert_eq!(board.trash[0].card.last_summary, "Wiped board per user request");
+        assert_eq!(
+            board.trash[0].card.last_summary,
+            "Wiped board per user request"
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

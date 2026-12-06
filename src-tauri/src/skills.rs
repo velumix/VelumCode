@@ -235,7 +235,11 @@ fn read_bounded(path: &Path, limit: usize) -> Result<String, String> {
 
 fn digest(manifest: &Manifest, text: &str) -> String {
     let mut hash = Sha256::new();
-    hash.update(serde_json::to_vec(manifest).unwrap());
+    // Manifest is plain data; a serialization failure would only weaken the
+    // digest, never panic the caller.
+    if let Ok(bytes) = serde_json::to_vec(manifest) {
+        hash.update(bytes);
+    }
     hash.update(text.as_bytes());
     format!("{:x}", hash.finalize())
 }
@@ -281,7 +285,10 @@ impl SkillState {
             &self.root.join(format!("{}.json", skill.manifest.id)),
             &skill,
         )?;
-        let mut installed = self.installed.lock().unwrap();
+        let mut installed = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let old = installed.insert(skill.manifest.id.clone(), skill.clone());
         if let Some(old) = old.filter(|old| old.digest != skill.digest) {
             let _ = fs::remove_file(self.root.join(format!("{}.md", old.digest)));
@@ -293,7 +300,7 @@ impl SkillState {
         let preview = self
             .previews
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(reviewed_digest)
             .cloned()
             .ok_or("Review this skill again before installing.")?;
@@ -301,7 +308,10 @@ impl SkillState {
             return Err("Repository changed after review. Review it again.".into());
         }
         let (enabled, len, known) = {
-            let installed = self.installed.lock().unwrap();
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let old = installed.get(&preview.manifest.id);
             if let Some(old) = old {
                 match &old.origin {
@@ -333,7 +343,10 @@ impl SkillState {
             },
             &preview.body,
         )?;
-        self.previews.lock().unwrap().remove(&digest);
+        self.previews
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&digest);
         Ok(())
     }
 
@@ -357,7 +370,10 @@ impl SkillState {
             }
         };
         let (enabled, version, len, known) = {
-            let installed = self.installed.lock().unwrap();
+            let installed = self
+                .installed
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             match installed.get(&id) {
                 Some(old) if old.origin.is_some() => {
                     return Err("Repository skills are updated from GitHub, not edited locally. Remove it first to keep a local copy under this ID.".into());
@@ -448,7 +464,11 @@ impl SkillState {
     /// Assemble the turn block for the selected skills, in selection order.
     /// Anything unusable is reported in `skipped` instead of failing the turn.
     pub fn context(&self, ids: &[String]) -> SkillContext {
-        let installed = self.installed.lock().unwrap().clone();
+        let installed = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let mut entries = String::new();
         let mut skipped = Vec::new();
         for id in ids {
@@ -514,7 +534,10 @@ pub fn setup(app: &tauri::AppHandle) {
 #[tauri::command]
 pub fn skills_list(state: State<SkillState>) -> Vec<Installed> {
     let fresh = SkillState::load(state.root.clone());
-    let mut installed = state.installed.lock().unwrap();
+    let mut installed = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Ok(fresh_map) = fresh.installed.into_inner() {
         for (k, v) in fresh_map {
             installed.entry(k).or_insert(v);
@@ -544,7 +567,10 @@ pub async fn skills_preview(
     tauri::async_runtime::spawn_blocking(move || {
         let preview = package(&repository, commit.as_deref())?;
         let state = app.state::<SkillState>();
-        let mut previews = state.previews.lock().unwrap();
+        let mut previews = state
+            .previews
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // One review at a time; retain only the bytes shown in the latest review.
         previews.clear();
         previews.insert(preview.digest.clone(), preview.clone());
@@ -571,7 +597,10 @@ pub async fn skills_install(
 
 #[tauri::command]
 pub fn skills_enable(state: State<SkillState>, id: String, enabled: bool) -> Result<(), String> {
-    let mut installed = state.installed.lock().unwrap();
+    let mut installed = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = installed.get_mut(&id).ok_or("Skill is not installed.")?;
     let mut next = current.clone();
     next.enabled = enabled;
@@ -582,7 +611,10 @@ pub fn skills_enable(state: State<SkillState>, id: String, enabled: bool) -> Res
 
 #[tauri::command]
 pub fn skills_remove(state: State<SkillState>, id: String) -> Result<(), String> {
-    let mut installed = state.installed.lock().unwrap();
+    let mut installed = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let skill = installed.get(&id).ok_or("Skill is not installed.")?;
     fs::remove_file(state.root.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(state.root.join(format!("{}.md", skill.digest)));
@@ -598,7 +630,7 @@ pub async fn skills_content(app: tauri::AppHandle, id: String) -> Result<Content
         let skill = state
             .installed
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&id)
             .cloned()
             .ok_or("Skill is not installed.")?;

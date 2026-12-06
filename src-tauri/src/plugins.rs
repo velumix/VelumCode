@@ -162,7 +162,11 @@ fn child(root: &Path, relative: &str) -> Result<PathBuf, String> {
 
 fn digest(manifest: &Manifest, source: &str) -> String {
     let mut hash = Sha256::new();
-    hash.update(serde_json::to_vec(manifest).unwrap());
+    // Manifest is plain data; a serialization failure would only weaken the
+    // digest, never panic the caller.
+    if let Ok(bytes) = serde_json::to_vec(manifest) {
+        hash.update(bytes);
+    }
     hash.update(source.as_bytes());
     format!("{:x}", hash.finalize())
 }
@@ -189,14 +193,17 @@ impl PluginState {
         let (preview, source) = self
             .previews
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(reviewed_digest)
             .cloned()
             .ok_or("Review this plugin again before installing.")?;
         if preview.origin.repository != plugin_github::repository(repository)? {
             return Err("Repository changed after review. Review it again.".into());
         }
-        let mut installed = self.installed.lock().unwrap();
+        let mut installed = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let old = installed.get(&preview.manifest.id);
         if old
             .and_then(|p| p.origin.as_ref())
@@ -228,7 +235,10 @@ impl PluginState {
         if let Some(old) = old.filter(|old| old.digest != plugin.digest) {
             let _ = fs::remove_file(self.root.join(format!("{}.js", old.digest)));
         }
-        self.previews.lock().unwrap().remove(reviewed_digest);
+        self.previews
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(reviewed_digest);
         Ok(())
     }
 
@@ -269,7 +279,10 @@ impl PluginState {
     }
 
     fn permitted(&self, id: &str, permission: &str) -> Result<Installed, String> {
-        let installed = self.installed.lock().unwrap();
+        let installed = self
+            .installed
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let plugin = installed.get(id).ok_or("Plugin is not installed.")?;
         if !plugin.enabled {
             return Err("Plugin is disabled.".into());
@@ -291,7 +304,13 @@ pub fn setup(app: &tauri::AppHandle) {
 
 #[tauri::command]
 pub fn plugins_list(state: State<PluginState>) -> Vec<Installed> {
-    let mut list: Vec<_> = state.installed.lock().unwrap().values().cloned().collect();
+    let mut list: Vec<_> = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .values()
+        .cloned()
+        .collect();
     list.sort_by(|a, b| a.manifest.name.cmp(&b.manifest.name));
     list
 }
@@ -305,7 +324,10 @@ pub async fn plugins_preview(
     tauri::async_runtime::spawn_blocking(move || {
         let (preview, source) = package(&repository, commit.as_deref())?;
         let state = app.state::<PluginState>();
-        let mut previews = state.previews.lock().unwrap();
+        let mut previews = state
+            .previews
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // One review at a time; retain only the bytes shown in the latest review.
         previews.clear();
         previews.insert(preview.digest.clone(), (preview.clone(), source));
@@ -331,7 +353,10 @@ pub async fn plugins_install(
 
 #[tauri::command]
 pub fn plugins_enable(state: State<PluginState>, id: String, enabled: bool) -> Result<(), String> {
-    let mut installed = state.installed.lock().unwrap();
+    let mut installed = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let current = installed.get_mut(&id).ok_or("Plugin is not installed.")?;
     if enabled
         && current
@@ -350,7 +375,10 @@ pub fn plugins_enable(state: State<PluginState>, id: String, enabled: bool) -> R
 
 #[tauri::command]
 pub fn plugins_remove(state: State<PluginState>, id: String) -> Result<(), String> {
-    let mut installed = state.installed.lock().unwrap();
+    let mut installed = state
+        .installed
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plugin = installed.get(&id).ok_or("Plugin is not installed.")?;
     fs::remove_file(state.root.join(format!("{id}.json"))).map_err(|e| e.to_string())?;
     let _ = fs::remove_file(state.root.join(format!("{}.js", plugin.digest)));
@@ -414,7 +442,7 @@ pub async fn plugins_call(
             }
             "storage.get" | "storage.set" => {
                 state.permitted(&id, "storage")?;
-                let _guard = state.storage_lock.lock().unwrap();
+                let _guard = state.storage_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let path = state.root.join(format!("{id}.data"));
                 let key = args.get("key").and_then(Value::as_str).filter(|s| !s.is_empty() && s.len() <= 100).ok_or("Storage key must be 1–100 characters.")?;
                 let mut data: serde_json::Map<String, Value> = if path.exists() { serde_json::from_str(&read_bounded(&path, 32 * 1024)?).map_err(|e| e.to_string())? } else { Default::default() };

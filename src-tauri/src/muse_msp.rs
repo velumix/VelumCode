@@ -150,11 +150,13 @@ impl Client {
         while let Ok(command) = self.controls.try_recv() {
             let decision = &command.decision;
             let mut params = command.binding.clone();
-            params
-                .as_object_mut()
-                .ok_or("Invalid provider request binding.")?
-                .remove("turnId");
-            params.as_object_mut().unwrap().remove("answerModes");
+            {
+                let object = params
+                    .as_object_mut()
+                    .ok_or("Invalid provider request binding.")?;
+                object.remove("turnId");
+                object.remove("answerModes");
+            }
             params["commandId"] = json!(command_id());
             let method;
             if let Some(choice) = &decision.choice_id {

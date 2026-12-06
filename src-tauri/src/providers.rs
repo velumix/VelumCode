@@ -686,10 +686,7 @@ mod tests {
         assert_eq!(args[run_at + 2], "json");
         let model_at = args.iter().position(|a| a == "--model").expect("--model");
         assert_eq!(args[model_at + 1], "subq-savant-1.4");
-        let effort_at = args
-            .iter()
-            .position(|a| a == "--effort")
-            .expect("--effort");
+        let effort_at = args.iter().position(|a| a == "--effort").expect("--effort");
         assert_eq!(args[effort_at + 1], "high");
         let ses_at = args
             .iter()

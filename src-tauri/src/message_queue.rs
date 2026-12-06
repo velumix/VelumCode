@@ -122,11 +122,9 @@ impl Snapshot {
                 if bytes > MAX_BYTES {
                     return Err("Shorten this message to fit the queue.".into());
                 }
-                self.items
-                    .iter_mut()
-                    .find(|m| m.id == message_id)
-                    .unwrap()
-                    .prompt = prompt.trim().to_owned();
+                if let Some(message) = self.items.iter_mut().find(|m| m.id == message_id) {
+                    message.prompt = prompt.trim().to_owned();
+                }
             }
         }
         Ok(())

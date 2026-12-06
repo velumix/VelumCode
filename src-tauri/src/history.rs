@@ -76,7 +76,10 @@ impl HistoryState {
         if !valid_tab(tab) {
             return Err("Invalid conversation ID.".into());
         }
-        let _io = self.io.lock().unwrap();
+        let _io = self
+            .io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.root.join(format!("{tab}.json"));
         if !path.exists() {
             return Ok(None);
@@ -138,37 +141,58 @@ impl HistoryState {
         provider: Provider,
         session_id: String,
     ) {
-        let forgotten = self.forgotten.lock().unwrap();
+        let forgotten = self
+            .forgotten
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if forgotten.contains(&tab) {
             return;
         }
-        self.bindings.lock().unwrap().insert(
-            id.into(),
-            Binding {
-                permission_mode: None,
-                bot_id: None,
-                tab,
-                workspace,
-                provider,
-                session_id,
-                dirty: true,
-                truncated: false,
-            },
-        );
+        self.bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                id.into(),
+                Binding {
+                    permission_mode: None,
+                    bot_id: None,
+                    tab,
+                    workspace,
+                    provider,
+                    session_id,
+                    dirty: true,
+                    truncated: false,
+                },
+            );
     }
     pub fn mark(&self, id: &str) {
-        if let Some(binding) = self.bindings.lock().unwrap().get_mut(id) {
+        if let Some(binding) = self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             binding.dirty = true;
         }
     }
     pub fn mark_truncated(&self, id: &str) {
-        if let Some(binding) = self.bindings.lock().unwrap().get_mut(id) {
+        if let Some(binding) = self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             binding.truncated = true;
             binding.dirty = true;
         }
     }
     pub fn resume_id(&self, id: &str, session_id: &str) {
-        if let Some(binding) = self.bindings.lock().unwrap().get_mut(id) {
+        if let Some(binding) = self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             if binding.session_id != session_id {
                 binding.session_id = session_id.into();
                 binding.dirty = true;
@@ -176,23 +200,36 @@ impl HistoryState {
         }
     }
     pub fn permission_mode(&self, id: &str, yolo: bool) {
-        if let Some(binding) = self.bindings.lock().unwrap().get_mut(id) {
+        if let Some(binding) = self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             binding.permission_mode = Some(yolo);
             binding.dirty = true;
         }
     }
     pub fn bind_bot(&self, id: &str, bot_id: Option<String>) {
-        if let Some(binding) = self.bindings.lock().unwrap().get_mut(id) {
+        if let Some(binding) = self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get_mut(id)
+        {
             binding.bot_id = bot_id;
             binding.dirty = true;
         }
     }
     pub fn flush(&self, logs: &SessionLog) -> Result<(), String> {
-        let _io = self.io.lock().unwrap();
+        let _io = self
+            .io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let pending: Vec<_> = self
             .bindings
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .iter_mut()
             .filter_map(|(id, b)| {
                 if !b.dirty || !valid_tab(&b.tab) {
@@ -219,7 +256,10 @@ impl HistoryState {
             .collect();
         let mut failure = None;
         let desktop = if self.desktop_dirty.swap(false, Ordering::AcqRel) {
-            self.desktop.lock().unwrap().clone()
+            self.desktop
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
         } else {
             None
         };
@@ -243,17 +283,29 @@ impl HistoryState {
     }
     pub fn unbind(&self, id: &str, logs: &SessionLog) -> Result<(), String> {
         self.flush(logs)?;
-        self.bindings.lock().unwrap().remove(id);
+        self.bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(id);
         Ok(())
     }
     pub fn recent_workspaces(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for binding in self.bindings.lock().unwrap().values() {
+        for binding in self
+            .bindings
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+        {
             if !binding.workspace.trim().is_empty() {
                 out.push(binding.workspace.clone());
             }
         }
-        let desktop = self.desktop.lock().unwrap().clone();
+        let desktop = self
+            .desktop
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         if let Some(tabs) = desktop.and_then(|v| v.get("tabs").and_then(|t| t.as_array()).cloned())
         {
             for tab in tabs {
@@ -320,7 +372,10 @@ pub fn history_desktop_save(
     {
         return Err("Desktop drafts exceed the 4 MB recovery limit.".into());
     }
-    *state.desktop.lock().unwrap() = Some(snapshot);
+    *state
+        .desktop
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(snapshot);
     state.desktop_dirty.store(true, Ordering::Release);
     Ok(())
 }
@@ -334,7 +389,10 @@ pub fn history_draft_save(
     if !valid_tab(&tab_id) || text.chars().count() > 64000 {
         return Err("Invalid or oversized conversation draft.".into());
     }
-    let mut snapshot = state.desktop.lock().unwrap();
+    let mut snapshot = state
+        .desktop
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let Some(snapshot) = snapshot.as_mut() else {
         return Ok(());
     };
@@ -370,11 +428,17 @@ pub async fn history_desktop_load(
 ) -> Result<Option<serde_json::Value>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<HistoryState>();
-        let _io = state.io.lock().unwrap();
+        let _io = state
+            .io
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // A WebView can reload before the background checkpoint reaches disk.
         // Its current native snapshot owns newer tabs/drafts and must not be
         // replaced by that older checkpoint.
-        let mut desktop = state.desktop.lock().unwrap();
+        let mut desktop = state
+            .desktop
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(snapshot) = desktop.as_ref() {
             return Ok(Some(snapshot.clone()));
         }
@@ -405,13 +469,19 @@ pub fn history_forget(state: State<HistoryState>, tab_id: String) -> Result<(), 
     if !valid_tab(&tab_id) {
         return Err("Invalid conversation ID.".into());
     }
-    let _io = state.io.lock().unwrap();
-    let mut forgotten = state.forgotten.lock().unwrap();
+    let _io = state
+        .io
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut forgotten = state
+        .forgotten
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     forgotten.insert(tab_id.clone());
     state
         .bindings
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .retain(|_, b| b.tab != tab_id);
     match fs::remove_file(state.root.join(format!("{tab_id}.json"))) {
         Ok(()) => Ok(()),

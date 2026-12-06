@@ -53,16 +53,16 @@
 
 QA reports describe a specific build and environment; they are not guarantees about every future release, provider, or device. Recent records:
 
-- [Host tool follow-up, October 1](qa-host-tools-2026-10-01.md).
-- [Live counter diagnostics follow-up, September 30](qa-live-counters-2026-09-30.md).
-- [Agent tools and independent timing, September 30](qa-agent-tools-2026-09-30.md).
-- [Focused conversation UX, September 30](qa-focused-experience-2026-09-30.md).
-- [Queue, status and provider metrics, September 30](qa-queue-provider-metrics-2026-09-30.md).
-- [Themes and settings, September 30](qa-ui-customization-2026-09-30.md).
-- [Recovery and reliability, September 30](qa-reliability-2026-09-30.md).
+- [Host tool follow-up, October 1](qa/qa-host-tools-2026-10-01.md).
+- [Live counter diagnostics follow-up, September 30](qa/qa-live-counters-2026-09-30.md).
+- [Agent tools and independent timing, September 30](qa/qa-agent-tools-2026-09-30.md).
+- [Focused conversation UX, September 30](qa/qa-focused-experience-2026-09-30.md).
+- [Queue, status and provider metrics, September 30](qa/qa-queue-provider-metrics-2026-09-30.md).
+- [Themes and settings, September 30](qa/qa-ui-customization-2026-09-30.md).
+- [Recovery and reliability, September 30](qa/qa-reliability-2026-09-30.md).
 - [Provider access, September 29](provider-validation-2026-09-29.md).
 - [Phone and USB, September 29](phone-qa-2026-09-29.md).
 - [Legal/documentation audit, September 30](legal-audit-2026-09-30.md).
-- [Installed documentation update, September 30](qa-legal-install-2026-09-30.md).
+- [Installed documentation update, September 30](qa/qa-legal-install-2026-09-30.md).
 
-Older `qa-*.md` reports remain in this directory as historical records.
+Older `qa-*.md` reports are archived in [`qa/`](qa/) as historical records.

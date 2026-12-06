@@ -111,6 +111,16 @@ impl Auth {
         (invitation, code)
     }
 
+    /// Record which transport the current invitation was created for.
+    pub fn mark_pairing(&mut self, usb: bool, lan: bool, tunnel: bool) {
+        let Some(pairing) = self.pairing.as_mut() else {
+            return;
+        };
+        pairing.usb |= usb;
+        pairing.lan |= lan;
+        pairing.tunnel |= tunnel;
+    }
+
     pub fn claim(
         &mut self,
         invitation: &str,

@@ -159,7 +159,10 @@ fn save_preferences(
 
 fn publish(app: &AppHandle, change: impl FnOnce(&mut Status)) -> Status {
     let state = app.state::<UpdateState>();
-    let mut current = state.status.lock().unwrap();
+    let mut current = state
+        .status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     change(&mut current);
     current.revision += 1;
     let status = current.clone();
@@ -236,7 +239,12 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             // Give startup a moment to settle before checking for updates in background
             tokio::time::sleep(Duration::from_secs(15)).await;
             loop {
-                if app.state::<UpdateState>().status.lock().unwrap().automatic
+                if app
+                    .state::<UpdateState>()
+                    .status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .automatic
                     && !app.state::<crate::runner::AgentState>().startup_pending()
                 {
                     let _ = check(&app, Duration::from_secs(30), false).await;
@@ -249,7 +257,12 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn require_supported(state: &UpdateState) -> Result<(), String> {
-    if state.status.lock().unwrap().supported {
+    if state
+        .status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .supported
+    {
         Ok(())
     } else {
         Err("App updates are available in the installed Windows release.".into())
@@ -258,7 +271,11 @@ fn require_supported(state: &UpdateState) -> Result<(), String> {
 
 #[tauri::command]
 pub fn updates_status(state: State<UpdateState>) -> Status {
-    state.status.lock().unwrap().clone()
+    state
+        .status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 #[tauri::command]
@@ -315,7 +332,11 @@ async fn check(app: &AppHandle, deadline: Duration, startup: bool) -> Result<Sta
         .as_ref()
         .is_some_and(|update| update.bytes.is_some())
     {
-        return Ok(state.status.lock().unwrap().clone());
+        return Ok(state
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone());
     }
     publish(app, |s| {
         s.phase = Phase::Checking;
@@ -356,8 +377,8 @@ async fn check(app: &AppHandle, deadline: Duration, startup: bool) -> Result<Sta
         });
         *pending = Some(Pending { update, bytes: None });
         if startup {
-            let preferences = state.preferences.lock().unwrap();
-            let status = state.status.lock().unwrap();
+            let preferences = state.preferences.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let status = state.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let target = &pending.as_ref().unwrap().update.version;
             if !preferences.may_install_at_startup(&status.current_version, target) {
                 let error = preferences.install_error.clone();
@@ -366,10 +387,10 @@ async fn check(app: &AppHandle, deadline: Duration, startup: bool) -> Result<Sta
                 return Ok(publish(app, |s| s.error = error));
             }
         }
-        if state.status.lock().unwrap().automatic {
+        if state.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).automatic {
             download(app, pending.as_mut().unwrap()).await
         } else {
-            Ok(state.status.lock().unwrap().clone())
+            Ok(state.status.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
         }
     }.await;
     result.inspect_err(|error| {
@@ -383,7 +404,12 @@ async fn check(app: &AppHandle, deadline: Duration, startup: bool) -> Result<Sta
 #[cfg(windows)]
 async fn download(app: &AppHandle, pending: &mut Pending) -> Result<Status, String> {
     if pending.bytes.is_some() {
-        return Ok(app.state::<UpdateState>().status.lock().unwrap().clone());
+        return Ok(app
+            .state::<UpdateState>()
+            .status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone());
     }
     publish(app, |s| {
         s.phase = Phase::Downloading;
@@ -544,7 +570,11 @@ pub async fn updates_startup(app: AppHandle) -> StartupResult {
     #[cfg(windows)]
     {
         let _running = state.startup_running.lock().await;
-        let waiting = *state.startup.lock().unwrap() == StartupStage::Waiting;
+        let waiting = *state
+            .startup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            == StartupStage::Waiting;
         if waiting {
             let checked = tokio::select! {
                 biased;
@@ -575,16 +605,25 @@ pub async fn updates_startup(app: AppHandle) -> StartupResult {
                         state
                             .preferences
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .may_install_at_startup(&status.current_version, target)
                     });
-                let admitted = eligible && state.startup.lock().unwrap().begin_install();
+                let admitted = eligible
+                    && state
+                        .startup
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .begin_install();
                 if admitted {
                     match install(&app, true).await {
                         Ok(()) => {
                             return StartupResult {
                                 restarting: true,
-                                status: state.status.lock().unwrap().clone(),
+                                status: state
+                                    .status
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .clone(),
                             }
                         }
                         Err(error) => {
@@ -593,17 +632,33 @@ pub async fn updates_startup(app: AppHandle) -> StartupResult {
                     }
                 }
             }
-        } else if *state.startup.lock().unwrap() == StartupStage::Installing {
+        } else if *state
+            .startup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            == StartupStage::Installing
+        {
             return StartupResult {
                 restarting: true,
-                status: state.status.lock().unwrap().clone(),
+                status: state
+                    .status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone(),
             };
         }
-        *state.startup.lock().unwrap() = StartupStage::Finished;
+        *state
+            .startup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = StartupStage::Finished;
     }
     app.state::<crate::runner::AgentState>()
         .set_startup_pending(false);
-    let status = state.status.lock().unwrap().clone();
+    let status = state
+        .status
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     StartupResult {
         restarting: false,
         status,
@@ -615,7 +670,11 @@ pub fn updates_skip_startup(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
         let state = app.state::<UpdateState>();
-        state.startup.lock().unwrap().skip()?;
+        state
+            .startup
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .skip()?;
         state.startup_skipped.notify_one();
         app.state::<crate::runner::AgentState>()
             .set_startup_pending(false);

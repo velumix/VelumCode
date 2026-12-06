@@ -145,7 +145,9 @@ pub async fn start(port: u16) -> Result<Child, String> {
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
             return Err(format!(
                 "Tailscale Serve could not start. {}",
-                output.lock().unwrap()
+                output
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
             ));
         }
         if json(&["serve", "status", "--json"])
@@ -158,7 +160,9 @@ pub async fn start(port: u16) -> Result<Child, String> {
     let _ = child.kill().await;
     Err(format!(
         "Finish enabling HTTPS in Tailscale, then try again. {}",
-        output.lock().unwrap()
+        output
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     ))
 }
 
@@ -169,7 +173,9 @@ fn collect<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let mut text = output.lock().unwrap();
+            let mut text = output
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if text.len() < 4096 {
                 text.push_str(&line);
                 text.push('\n');

@@ -174,7 +174,10 @@ pub async fn start(port: u16) -> Result<(Child, String), String> {
     let mut found_at: Option<Instant> = None;
     for _ in 0..80 {
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let origin = found.lock().unwrap().clone();
+        let origin = found
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         if let Some(origin) = origin {
             let since_found = found_at.get_or_insert_with(Instant::now).elapsed();
             if registered.load(Ordering::Relaxed) || since_found >= Duration::from_secs(6) {
@@ -182,7 +185,11 @@ pub async fn start(port: u16) -> Result<(Child, String), String> {
                 // propagate before the phone queries it, avoiding negative NXDOMAIN caching.
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-                    let log = output.lock().unwrap().trim().to_owned();
+                    let log = output
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .trim()
+                        .to_owned();
                     return Err(if log.is_empty() {
                         "The Anywhere tunnel stopped before becoming ready. Check your internet connection and try again.".into()
                     } else {
@@ -193,7 +200,11 @@ pub async fn start(port: u16) -> Result<(Child, String), String> {
             }
         }
         if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-            let log = output.lock().unwrap().trim().to_owned();
+            let log = output
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .trim()
+                .to_owned();
             return Err(if log.is_empty() {
                 "The Anywhere tunnel stopped before creating a link. Check your internet connection and try again.".into()
             } else {
@@ -217,15 +228,23 @@ fn watch_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     tauri::async_runtime::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            if found.lock().unwrap().is_none() {
+            if found
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .is_none()
+            {
                 if let Some(origin) = extract_origin(&line) {
-                    *found.lock().unwrap() = Some(origin);
+                    *found
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(origin);
                 }
             }
             if line.contains("Registered tunnel connection") {
                 registered.store(true, Ordering::Relaxed);
             }
-            let mut text = output.lock().unwrap();
+            let mut text = output
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if text.len() < 4096 {
                 text.push_str(&line);
                 text.push('\n');

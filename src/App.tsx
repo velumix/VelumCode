@@ -10,6 +10,7 @@ const TerminalView = lazy(() => import("./components/TerminalView"));
 const ShellView = lazy(() => import("./components/ShellView"));
 import type { PtyStatus, TerminalHandles } from "./components/TerminalView";
 import ChatView from "./components/ChatView";
+import ErrorBoundary from "./components/ErrorBoundary";
 import DesktopInteractions from "./components/DesktopInteractions";
 import GitChip from "./components/GitChip";
 import type { AgentStatus } from "./components/ChatView";
@@ -818,6 +819,10 @@ export default function App() {
       if (detail?.provider) openProvider(detail.provider, false);
     };
     const onOpenPlugins = () => setPluginPanel({});
+    const onRuntimeError = (e: Event) => {
+      const detail = (e as CustomEvent<{ message?: string }>).detail;
+      setDesktopMessage({ text: `Unexpected error: ${detail?.message || "unknown"}`, error: true });
+    };
 
     window.addEventListener('velum:handoff-bot', onHandoff);
     window.addEventListener('velum:open-bot-memory', onOpenMemory);
@@ -825,6 +830,7 @@ export default function App() {
     window.addEventListener('velum:open-bot-manage', onOpenManage);
     window.addEventListener('velum:switch-provider', onSwitchProvider);
     window.addEventListener('velum:open-plugins', onOpenPlugins);
+    window.addEventListener('velum:runtime-error', onRuntimeError);
     return () => {
       window.removeEventListener('velum:handoff-bot', onHandoff);
       window.removeEventListener('velum:open-bot-memory', onOpenMemory);
@@ -832,6 +838,7 @@ export default function App() {
       window.removeEventListener('velum:open-bot-manage', onOpenManage);
       window.removeEventListener('velum:switch-provider', onSwitchProvider);
       window.removeEventListener('velum:open-plugins', onOpenPlugins);
+      window.removeEventListener('velum:runtime-error', onRuntimeError);
     };
   }, [bots, handoffToBot, openProvider]);
 
@@ -932,6 +939,7 @@ export default function App() {
         actions={activeTab.mode === 'agent' && bots.length > 0 && <button className="status-btn" onClick={()=>setBotPanel('handoff')} title="Prepare a handoff in a new bot conversation">Hand off</button>}
       />}
       <div className="terminal-wrap">
+        <ErrorBoundary label="the conversation view">
         {tabs.map((t) => (
           <Fragment key={t.id}>
             <ChatView
@@ -986,6 +994,7 @@ export default function App() {
             </Suspense>}
           </Fragment>
         ))}
+        </ErrorBoundary>
         {searchOpen && activeTab?.mode === "terminal" && (
           <SearchBar onNext={(q) => find(1, q)} onPrevious={(q) => find(-1, q)} onClose={closeSearch} />
         )}

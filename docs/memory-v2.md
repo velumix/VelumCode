@@ -5,7 +5,7 @@ Decisions locked this round: focus = smarter retrieval; storage = clean break fr
 
 ## What v1 does today
 
-Source: `docs/memory.md`, `src-tauri/src/memory.rs`, `docs/bots.md`.
+Source: `docs/memory.md`, `src-tauri/src/memory/`, `docs/bots.md`.
 
 - Store: local Markdown files under `Documents/Velum Code/Memory`, with `velum` JSON in frontmatter. Obsidian opens the same folder.
 - Scopes: `shared/` plus `projects/<workspace-hash>/`. Bots get separate vaults under `bots/<bot-id>/`.

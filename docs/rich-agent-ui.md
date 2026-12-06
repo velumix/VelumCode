@@ -35,7 +35,7 @@ one big bet").
 
 ## Backend (`src-tauri/src/`)
 
-- `runner.rs` — owns one `muse exec` child per tab:
+- `runner/` (`mod.rs`, `turn.rs`) — owns one `muse exec` child per tab:
   - `agent_new(id, workspace?)` mints a muse session UUID, binds the tab's
     workspace (an explicit existing directory, else home), and registers
     the tab idle. A bad workspace leaves any existing session untouched.

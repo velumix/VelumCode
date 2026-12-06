@@ -123,7 +123,10 @@ impl Broker {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         Self::snapshot_locked(&state)
     }
 
@@ -141,7 +144,10 @@ impl Broker {
     }
 
     pub fn waiting(&self) -> bool {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.active
             && state
                 .entries
@@ -150,7 +156,10 @@ impl Broker {
     }
 
     pub fn waited_seconds(&self) -> u64 {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         (state.waited
             + state
                 .waiting_since
@@ -213,7 +222,10 @@ impl Broker {
         }) {
             return Err("The provider sent an invalid question.".into());
         }
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !state.active {
             return Err("This turn has stopped.".into());
         }
@@ -279,7 +291,10 @@ impl Broker {
         self.commands.try_send(command).map_err(|_| {
             "The provider is not accepting decisions. Refresh the request or stop the turn."
         })?;
-        let entry = state.entries.get_mut(&decision.id).unwrap();
+        let entry = state
+            .entries
+            .get_mut(&decision.id)
+            .ok_or("The request is no longer pending.")?;
         entry.request.status = "submitting".into();
         entry.request.message = None;
         entry.request.source = Some(source.into());
@@ -362,7 +377,10 @@ impl Broker {
         command: &Command,
         send: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let state = self.state.lock().unwrap();
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.active
             && state.generation == command.decision.generation
             && state
@@ -381,7 +399,10 @@ impl Broker {
     }
 
     pub fn settle(&self, id: &str, status: &str, message: Option<String>) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(entry) = state.entries.get_mut(id) {
             if entry.request.status != status || entry.request.message != message {
                 entry.request.status = status.into();
@@ -393,7 +414,10 @@ impl Broker {
     }
 
     pub fn close(&self, reason: &str) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if !state.active {
             return;
         }

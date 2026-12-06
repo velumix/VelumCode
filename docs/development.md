@@ -151,7 +151,7 @@ Coverage includes chat/tool/todo rendering, final answers, error recovery, works
 tab and mode preservation, race-prone startup/teardown, keyboard/clipboard interactions,
 accessibility, PTY decoding, native process trees, close-to-tray survival, single-instance
 restoration, notification activation, and explicit Quit cleanup.
-See [the QA report](qa-2026-09-26.md) for findings, evidence, and remaining work.
+See [the QA report](qa/qa-2026-09-26.md) for findings, evidence, and remaining work.
 
 ## Documentation and legal packaging
 
@@ -227,18 +227,18 @@ are excluded from plugin conversation context and bot handoff excerpts.
 - `src-tauri/src/kanban.rs` / `src/components/KanbanPanel.tsx` — atomic workspace boards and shared desktop/phone UI
 - `src/pluginRuntime.ts` / `src/pluginBridge.js` — lazy, isolated worker runtime
 - `packages/plugin-sdk/` / `examples/project-tools/` — plugin SDK and working starter
-- `src-tauri/src/runner.rs` — headless agent sessions, one `muse exec --json`
+- `src-tauri/src/runner/` (`mod.rs`, `turn.rs`) — headless agent sessions, one `muse exec --json`
   child per turn (`agent_new/send/stop/destroy`, `agent-event` events)
 - `src-tauri/src/events.rs` — tolerant fold of the `--json` stream into UI events
 - `src-tauri/src/pty.rs` — multi-session PTY manager
   (`pty_spawn/write/resize/kill`, `pty-data` / `pty-exit` events)
 - `src-tauri/src/desktop.rs` — tray lifetime, single-instance restoration, notification settings
-- `src-tauri/src/memory.rs` — Markdown vault, scoped retrieval, bounded context, suggestion capture
+- `src-tauri/src/memory/` (`mod.rs`, `store.rs`) / `src-tauri/src/memory_v2/` (`mod.rs`, `store.rs`) — Markdown vault, scoped retrieval, bounded context, suggestion capture, and the SQLite-backed v2 store
 - `src/components/MemoryPanel.tsx` — shared desktop/phone memory editor and review controls
 - `src-tauri/src/windows_notifications.rs` — Windows toasts and COM conversation activation
 - `src/remote/` — mobile interface, reconnects, and transcript rendering
 - `src/components/RemotePanel.tsx` — desktop pairing and device management
-- `src-tauri/src/remote.rs` — loopback HTTP API, cookies, live events, and remote commands
+- `src-tauri/src/remote/` (`mod.rs`, `handlers.rs`, `lifecycle.rs`, `paths.rs`) — loopback HTTP API, cookies, live events, transport lifecycle, and remote commands
 - `src-tauri/src/remote_auth.rs` — one-use pairing and revocable device credentials
 - `src-tauri/src/session_log.rs` — backend event replay independent of the desktop WebView
 - `src-tauri/src/tailscale.rs` — client discovery, connection status, and owned Serve lifecycle

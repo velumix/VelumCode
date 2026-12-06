@@ -32,14 +32,19 @@ pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or(app.path().app_config_dir()?);
     let path = config.join("subq.json");
-    *KEY_FILE.lock().unwrap() = Some(path.clone());
+    *KEY_FILE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(path.clone());
     app.manage(SubqStore { path });
     Ok(())
 }
 
 /// Path of the saved key file, when setup has run (used by the bridge env).
 pub fn key_file() -> Option<PathBuf> {
-    KEY_FILE.lock().unwrap().clone()
+    KEY_FILE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
 }
 
 fn read_saved_key(path: &PathBuf) -> Option<String> {
@@ -47,7 +52,8 @@ fn read_saved_key(path: &PathBuf) -> Option<String> {
     if bytes.len() > 4096 {
         return None;
     }
-    let parsed: KeyFile = serde_json::from_slice(&bytes).ok()?;
+    let plain = crate::secret::open(&bytes).ok()?;
+    let parsed: KeyFile = serde_json::from_slice(&plain).ok()?;
     let key = parsed.api_key.trim().to_string();
     (!key.is_empty()).then_some(key)
 }
@@ -70,9 +76,7 @@ pub fn key_status() -> KeyStatus {
             source: "env",
         };
     }
-    let configured = key_file()
-        .and_then(|path| read_saved_key(&path))
-        .is_some();
+    let configured = key_file().and_then(|path| read_saved_key(&path)).is_some();
     KeyStatus {
         configured,
         source: if configured { "settings" } else { "none" },
@@ -139,7 +143,10 @@ fn verify_key(key: &str) -> Result<Vec<String>, String> {
         })?;
     match classify_probe(probe.status().as_u16()) {
         ProbeOutcome::Invalid => {
-            return Err("SubQ rejected that key (401). Copy a current key from console.subq.ai/api-keys.".into());
+            return Err(
+                "SubQ rejected that key (401). Copy a current key from console.subq.ai/api-keys."
+                    .into(),
+            );
         }
         ProbeOutcome::Retry(status) => {
             return Err(format!(
@@ -165,8 +172,8 @@ fn verify_key(key: &str) -> Result<Vec<String>, String> {
     let text = response
         .text()
         .map_err(|_| "SubQ returned an unreadable model list.".to_string())?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).map_err(|_| "SubQ returned an unreadable model list.".to_string())?;
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|_| "SubQ returned an unreadable model list.".to_string())?;
     Ok(value["data"]
         .as_array()
         .into_iter()
@@ -187,12 +194,11 @@ pub async fn subq_key_save(state: State<'_, SubqStore>, key: String) -> Result<K
     let path = state.path.clone();
     tauri::async_runtime::spawn_blocking(move || {
         verify_key(&key)?;
-        crate::storage::write_json(
-            &path,
-            &KeyFile {
-                api_key: key.clone(),
-            },
-        )?;
+        let json = serde_json::to_vec(&KeyFile {
+            api_key: key.clone(),
+        })
+        .map_err(|error| error.to_string())?;
+        crate::storage::write_bytes(&path, &crate::secret::seal(&json)?)?;
         Ok::<_, String>(key_status())
     })
     .await
@@ -241,6 +247,29 @@ mod tests {
         assert_eq!(read_saved_key(&path).as_deref(), Some("sk-subq-test-123"));
         std::fs::write(&path, vec![b'x'; 5000]).unwrap();
         assert_eq!(read_saved_key(&path), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_key_is_sealed_at_rest() {
+        let path =
+            std::env::temp_dir().join(format!("velum-subq-sealed-{}.json", uuid::Uuid::new_v4()));
+        let needle = b"sk-subq-sealed-test";
+        let json = serde_json::to_vec(&KeyFile {
+            api_key: "sk-subq-sealed-test".into(),
+        })
+        .unwrap();
+        crate::storage::write_bytes(&path, &crate::secret::seal(&json).unwrap()).unwrap();
+        let raw = std::fs::read(&path).unwrap();
+        assert!(
+            !raw.windows(needle.len()).any(|window| window == needle),
+            "the key must not be stored in plaintext"
+        );
+        assert_eq!(
+            read_saved_key(&path).as_deref(),
+            Some("sk-subq-sealed-test")
+        );
         let _ = std::fs::remove_file(path);
     }
 }

@@ -203,7 +203,7 @@ impl SessionLog {
         let mut items: Vec<_> = self
             .0
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .values()
             .map(|log| log.summary.clone())
             .collect();

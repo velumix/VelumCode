@@ -26,14 +26,24 @@ fn helper(command: Command, input: &Value) -> Result<Value, String> {
 fn helper_timeout(mut command: Command, input: &Value, timeout: Duration) -> Result<Value, String> {
     hidden(&mut command);
     let mut child=command.spawn().map_err(|_|"The control helper could not start. Check Node/PowerShell installation and Windows application policy.")?;
-    let bytes = serde_json::to_vec(input).unwrap();
-    if child.stdin.take().unwrap().write_all(&bytes).is_err() {
+    let bytes = serde_json::to_vec(input)
+        .map_err(|error| format!("Could not encode the control helper input: {error}"))?;
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("The control helper input closed.".into());
+    };
+    if stdin.write_all(&bytes).is_err() {
         let _ = child.kill();
         let _ = child.wait();
         return Err("The control helper input closed.".into());
     }
-    let mut stdout = child.stdout.take().unwrap();
-    let mut stderr = child.stderr.take().unwrap();
+    drop(stdin);
+    let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("The control helper output could not be read.".into());
+    };
     let out = std::thread::spawn(move || {
         let mut bytes = vec![];
         let _ = Read::by_ref(&mut stdout)

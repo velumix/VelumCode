@@ -93,8 +93,9 @@ impl Measurement {
         self.counters = Some(usage);
         self.counter_source = source.into();
     }
-    pub fn value(&self) -> Value {
-        let mut v = serde_json::to_value(self).unwrap();
+    pub fn value(&self) -> Result<Value, String> {
+        let mut v = serde_json::to_value(self)
+            .map_err(|error| format!("Could not serialize the turn measurement: {error}"))?;
         v["tokens_per_second"] = self
             .counters
             .as_ref()
@@ -103,7 +104,7 @@ impl Measurement {
             .map(|n| json!(n as f64 * 1000.0 / self.elapsed_ms as f64))
             .unwrap_or(Value::Null);
         v["rate_basis"] = json!("Whole-turn average; includes startup, reasoning, tools and process shutdown. Not a pure decoder speed.");
-        v
+        Ok(v)
     }
 }
 
@@ -137,16 +138,29 @@ pub struct Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         self.scope.revoked.store(true, Ordering::Relaxed);
-        self.inner.scopes.lock().unwrap().remove(&self.token);
+        self.inner
+            .scopes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.token);
         // The headed browser outlives the turn (see HEADED_BROWSER).
-        if let Some(path) = self.mcp_file.lock().unwrap().take() {
+        if let Some(path) = self
+            .mcp_file
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             let _ = std::fs::remove_file(path);
         }
     }
 }
 impl Registration {
     pub fn reset_clock(&self, started: Instant) {
-        *self.scope.started.lock().unwrap() = started;
+        *self
+            .scope
+            .started
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = started;
     }
     pub fn configure(
         &self,
@@ -157,7 +171,7 @@ impl Registration {
             .inner
             .url
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
             .ok_or("Velum tools are still starting. Retry in a moment.")?;
         command.env(TOKEN_ENV, &self.token).env(URL_ENV, url).env(
@@ -200,8 +214,15 @@ impl Registration {
                     }
                 }
             });
-            crate::storage::write_bytes(&path, &serde_json::to_vec(&payload).unwrap())?;
-            if let Some(previous) = self.mcp_file.lock().unwrap().replace(path.clone()) {
+            let encoded = serde_json::to_vec(&payload)
+                .map_err(|error| format!("Could not encode the MCP settings: {error}"))?;
+            crate::storage::write_bytes(&path, &encoded)?;
+            if let Some(previous) = self
+                .mcp_file
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .replace(path.clone())
+            {
                 let _ = std::fs::remove_file(previous);
             }
             command.arg("--mcp-config").arg(path);
@@ -247,8 +268,14 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     tauri::async_runtime::spawn(async move {
         match tokio::net::TcpListener::bind("127.0.0.1:0").await {
             Ok(listener) => {
-                let address = listener.local_addr().unwrap();
-                *inner.url.lock().unwrap() = Some(format!("http://{address}/mcp"));
+                let Ok(address) = listener.local_addr() else {
+                    return;
+                };
+                *inner
+                    .url
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    Some(format!("http://{address}/mcp"));
                 let routes = Router::new()
                     .route("/mcp", post(rpc))
                     .layer(DefaultBodyLimit::max(128 * 1024))
@@ -269,7 +296,11 @@ pub fn begin(
     started: Instant,
 ) -> Result<Option<Registration>, String> {
     let inner = app.state::<Bridge>().0.clone();
-    let permissions = inner.permissions.lock().unwrap().clone();
+    let permissions = inner
+        .permissions
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     if !permissions.enabled {
         return Ok(None);
     }
@@ -302,7 +333,7 @@ pub fn begin(
     inner
         .scopes
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(token.clone(), scope.clone());
     Ok(Some(Registration {
         inner,
@@ -390,7 +421,7 @@ fn definitions(scope: &Scope, current: &Permissions) -> Vec<Value> {
         define("native_windows","List visible Windows app windows and their IDs for native_screenshot/native_input. Enabled only by the user's separate desktop permissions.",json!({}),vec![],true),
         define("native_screenshot","Capture the visible pixels in one selected Windows window rectangle. Occluding windows may appear. Returns a PNG to the provider. Desktop screenshot permission must be enabled.",json!({"window_id":string}),vec!["window_id"],true),
         define("native_input","Focus one visible Windows window and click window-relative x/y, type Unicode text, or press a supported key. Native input permission must be enabled. Only perform actions authorized by the current user request.",json!({"window_id":string,"action":{"enum":["click","type","press"]},"x":{"type":"integer","minimum":0},"y":{"type":"integer","minimum":0},"text":string,"key":{"enum":["Enter","Tab","Escape","Backspace","ArrowDown","ArrowUp","ArrowLeft","ArrowRight"]}}),vec!["window_id","action"],false),
-    ].into_iter().filter(|v|allowed(scope,current,v["name"].as_str().unwrap())).collect()
+    ].into_iter().filter(|v|allowed(scope,current,v["name"].as_str().unwrap_or_default())).collect()
 }
 
 async fn rpc(
@@ -410,7 +441,7 @@ async fn rpc(
     let scope = inner
         .scopes
         .lock()
-        .unwrap()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
         .get(token)
         .cloned()
         .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -428,13 +459,21 @@ async fn rpc(
 }
 
 fn dispatch(inner: &Inner, scope: &Scope, request: &Value) -> Result<Value, String> {
-    let current = inner.permissions.lock().unwrap().clone();
+    let current = inner
+        .permissions
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     if !current.enabled || scope.revoked.load(Ordering::Relaxed) {
         return Err("Velum tools were disabled or this turn ended.".into());
     }
     match request["method"].as_str().ok_or("Missing MCP method.")? {
         "initialize" => {
-            scope.measurement.lock().unwrap().mcp_initialized = true;
+            scope
+                .measurement
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .mcp_initialized = true;
             let requested = request["params"]["protocolVersion"]
                 .as_str()
                 .unwrap_or("2024-11-05");
@@ -467,10 +506,18 @@ fn dispatch(inner: &Inner, scope: &Scope, request: &Value) -> Result<Value, Stri
                 .find(|d| d["name"] == name)
                 .ok_or("Unknown tool.")?;
             validate_arguments(&args, &definition["inputSchema"])?;
-            scope.measurement.lock().unwrap().tool_calls += 1;
+            scope
+                .measurement
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .tool_calls += 1;
             let result = call(inner, scope, name, &args);
             if result.is_err() {
-                scope.measurement.lock().unwrap().tool_errors += 1;
+                scope
+                    .measurement
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .tool_errors += 1;
             }
             Ok(match result {
                 Ok(value) if value.get("image_base64").is_some() => {
@@ -490,9 +537,11 @@ fn validate_arguments(args: &Value, schema: &Value) -> Result<(), String> {
     let object = args
         .as_object()
         .ok_or("Tool arguments must be an object.")?;
-    let props = schema["properties"].as_object().unwrap();
-    for key in schema["required"].as_array().unwrap() {
-        if !object.contains_key(key.as_str().unwrap()) {
+    let props = schema["properties"]
+        .as_object()
+        .ok_or("Tool schema is missing properties.")?;
+    for key in schema["required"].as_array().cloned().unwrap_or_default() {
+        if !object.contains_key(key.as_str().unwrap_or_default()) {
             return Err(format!("Missing required argument: {key}"));
         }
     }
@@ -512,7 +561,8 @@ fn validate_arguments(args: &Value, schema: &Value) -> Result<(), String> {
         if !valid
             || spec
                 .get("enum")
-                .is_some_and(|v| !v.as_array().unwrap().contains(value))
+                .and_then(|v| v.as_array())
+                .is_some_and(|allowed| !allowed.contains(value))
         {
             return Err(format!("Invalid argument: {key}"));
         }
@@ -546,7 +596,10 @@ fn call(inner: &Inner, scope: &Scope, name: &str, args: &Value) -> Result<Value,
         ),
         "context_pack" => Ok(crate::context_pack::build_json(&scope.workspace)),
         "workspace_search" => {
-            let mut searches = scope.searches.lock().unwrap();
+            let mut searches = scope
+                .searches
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let cursor = if string("cursor").is_empty() {
                 if searches.len() >= 16 {
                     return Err("Too many open searches. Finish a paginated search first.".into());
@@ -596,18 +649,24 @@ fn call(inner: &Inner, scope: &Scope, name: &str, args: &Value) -> Result<Value,
             args["limit"].as_u64().unwrap_or(4) as usize,
         ),
         "turn_diagnostics" => {
-            let mut measurement = scope.measurement.lock().unwrap().clone();
+            let mut measurement = scope
+                .measurement
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone();
             measurement.elapsed_ms = scope
                 .started
                 .lock()
-                .unwrap()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .elapsed()
                 .as_millis()
                 .min(u64::MAX as u128) as u64;
-            Ok(measurement.value())
+            measurement.value()
         }
         name if name.starts_with("browser_") => {
-            let mut browser = headed_browser().lock().unwrap();
+            let mut browser = headed_browser()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             let dead = browser.as_mut().is_some_and(|b| !b.is_alive());
             if browser.is_none() || dead {
                 if name != "browser_open" {
@@ -615,7 +674,10 @@ fn call(inner: &Inner, scope: &Scope, name: &str, args: &Value) -> Result<Value,
                 }
                 *browser = Some(crate::tool_control::Browser::start()?);
             }
-            browser.as_mut().unwrap().call(name, args)
+            browser
+                .as_mut()
+                .ok_or("The browser tab could not start.")?
+                .call(name, args)
         }
         name if name.starts_with("native_") => crate::tool_control::native(name, args),
         "list_swarm_providers" | "delegate_task" | "run_swarm" | "swarm_board" => {
@@ -623,282 +685,6 @@ fn call(inner: &Inner, scope: &Scope, name: &str, args: &Value) -> Result<Value,
         }
         _ => Err("Unknown tool.".into()),
     }
-}
-
-fn call_bonsai_swarm(name: &str, workspace: &Path, args: &Value) -> Result<Value, String> {
-    let exe = crate::providers::Provider::Bonsai
-        .resolve()
-        .ok_or_else(|| "Bonsai CLI is required for multi-provider swarm delegation.".to_string())?;
-    let mut cmd = std::process::Command::new(exe);
-    cmd.args(["swarm-call", "--tool", name, "--workspace"])
-        .arg(workspace)
-        .env("PYTHONUTF8", "1")
-        .env("PYTHONIOENCODING", "utf-8")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to invoke swarm runner: {e}"))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        let payload = serde_json::to_vec(args).map_err(|e| e.to_string())?;
-        stdin
-            .write_all(&payload)
-            .map_err(|e| format!("Failed writing swarm arguments: {e}"))?;
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("Swarm execution failed: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-    if let Ok(parsed) = serde_json::from_str::<Value>(&stdout) {
-        if parsed.get("error").is_some() && !out.status.success() {
-            return Err(parsed["error"]
-                .as_str()
-                .unwrap_or("Swarm call failed.")
-                .to_owned());
-        }
-        return Ok(parsed);
-    }
-    if out.status.success() {
-        Ok(json!({"output": stdout}))
-    } else {
-        Err(if stderr.is_empty() { stdout } else { stderr })
-    }
-}
-
-fn vault_search(
-    inner: &Inner,
-    scope: &Scope,
-    query: &str,
-    offset: usize,
-    limit: usize,
-) -> Result<Value, String> {
-    let workspace = scope.workspace.to_string_lossy();
-    let shared_allowed = scope.shared_vault
-        && scope
-            .bot
-            .as_deref()
-            .map(|id| {
-                inner
-                    .app
-                    .state::<crate::bots::Store>()
-                    .get(id)
-                    .map(|b| b.shared_memory)
-            })
-            .transpose()?
-            .unwrap_or(true);
-    let mut ranked: Vec<crate::memory::RankedNote> = vec![];
-    let mut warnings = vec![];
-    let want = offset.saturating_add(limit.clamp(1, 8));
-    if shared_allowed {
-        let store = inner.app.state::<crate::memory::Store>();
-        let view = store.request(
-            &workspace,
-            crate::memory::Request::List { query: String::new() },
-        )?;
-        if view.settings.enabled {
-            ranked.extend(store.ranked_notes(&workspace, query, want.max(1))?);
-        }
-        if let Some(w) = view.warning {
-            warnings.push(w);
-        }
-    }
-    if let Some(bot) = &scope.bot {
-        let store = inner.app.state::<crate::bots::Store>().memory(bot)?;
-        let own = store.request(
-            &workspace,
-            crate::memory::Request::List { query: String::new() },
-        )?;
-        if own.settings.enabled {
-            ranked.extend(store.ranked_notes(&workspace, query, want.max(1))?);
-        }
-        if let Some(w) = own.warning {
-            warnings.push(w);
-        }
-    }
-    ranked.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
-    ranked.dedup_by(|a, b| a.id == b.id);
-    let total = ranked.len();
-    let limit = limit.clamp(1, 8);
-    let results: Vec<_> = ranked
-        .into_iter()
-        .skip(offset)
-        .take(limit)
-        .map(|n| json!({"id":n.id,"title":n.title,"tags":n.tags,"scope":n.scope,"excerpt":n.excerpt,"score":n.score,"reason":n.reason}))
-        .collect();
-    let next = offset.saturating_add(results.len());
-    Ok(
-        json!({"notes":results,"total":total,"next_offset":(next<total).then_some(next),"warnings":warnings,"reference_only":true,"ranked":true}),
-    )
-}
-
-/// OpenCode-style `mcp` overlay; the adapter inherits the turn's token/URL env.
-fn mimo_mcp_overlay(exe: &Path) -> String {
-    json!({
-        "mcp": {
-            SERVER_NAME: {
-                "type": "local",
-                "command": [exe, "--velum-tool-stdio"],
-                "enabled": true,
-            }
-        }
-    })
-    .to_string()
-}
-
-fn provider_config(provider: crate::providers::Provider) -> Option<PathBuf> {
-    match provider {
-        crate::providers::Provider::Muse => Some(
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| crate::pty::home_dir().join(".config"))
-                .join("muse/settings.json"),
-        ),
-        crate::providers::Provider::Antigravity => {
-            Some(crate::pty::home_dir().join(".gemini/config/mcp_config.json"))
-        }
-        _ => None,
-    }
-}
-
-fn register_provider(provider: crate::providers::Provider, remove: bool) -> Result<(), String> {
-    let Some(path) = provider_config(provider) else {
-        return Ok(());
-    };
-    let exe = std::env::current_exe().map_err(|_| "Cannot locate Velum's adapter.")?;
-    update_provider_config(
-        &path,
-        &exe,
-        remove,
-        provider == crate::providers::Provider::Muse,
-    )
-}
-
-fn update_provider_config(path: &Path, exe: &Path, remove: bool, muse: bool) -> Result<(), String> {
-    if path.exists()
-        && crate::workspace_tools::linked(
-            &std::fs::symlink_metadata(path).map_err(|_| "Cannot inspect provider settings.")?,
-        )
-    {
-        return Err(
-            "Provider configuration is a link; edit its Velum registration manually.".into(),
-        );
-    }
-    let bytes = if path.exists() {
-        std::fs::read(path).map_err(|_| "Cannot read provider MCP configuration.")?
-    } else {
-        vec![]
-    };
-    if bytes.len() > 2 * 1024 * 1024 {
-        return Err("Provider configuration exceeds 2 MiB; register Velum manually.".into());
-    }
-    let mut config: Value = if bytes.is_empty() {
-        json!({})
-    } else {
-        serde_json::from_slice(&bytes).map_err(|_| {
-            "Provider configuration is invalid JSON; fix it before connecting Velum tools."
-        })?
-    };
-    let object = config
-        .as_object_mut()
-        .ok_or("Expected an object in provider configuration.")?;
-    let servers_key = if muse {
-        let schema = object.entry("schema_version").or_insert(json!(1));
-        if *schema != json!(1) {
-            return Err("Unsupported Muse settings schema; expected schema_version 1.".into());
-        }
-        if object.contains_key("mcpServers") && object.contains_key("mcp_servers") {
-            return Err("Muse settings contain both MCP spellings. Resolve that ambiguity before connecting Velum.".into());
-        }
-        if object.contains_key("mcp_servers") {
-            "mcp_servers"
-        } else {
-            "mcpServers"
-        }
-    } else {
-        "mcpServers"
-    };
-    let servers = object
-        .entry(servers_key)
-        .or_insert(json!({}))
-        .as_object_mut()
-        .ok_or("Expected mcpServers to be an object.")?;
-    if remove && !servers.contains_key(SERVER_NAME) {
-        return Ok(());
-    }
-    let mut managed = json!({"command":exe,"args":["--velum-tool-stdio"]});
-    if let Some(existing) = servers.get(SERVER_NAME) {
-        if existing["args"] != json!(["--velum-tool-stdio"])
-            || existing["command"]
-                .as_str()
-                .and_then(|p| Path::new(p).file_name())
-                != exe.file_name()
-        {
-            return Err("The velum_code MCP name is already used by another configuration. Rename that entry before connecting.".into());
-        }
-        // Keep provider policy, timeouts and user overrides on our entry.
-        managed = existing.clone();
-        managed["command"] = json!(exe);
-    }
-    if muse && !remove {
-        // Muse clears the inherited MCP environment. References expand only
-        // in memory; an absent variable stays empty in standalone sessions.
-        let env = managed
-            .as_object_mut()
-            .unwrap()
-            .entry("env")
-            .or_insert(json!({}))
-            .as_object_mut()
-            .ok_or("Expected Velum MCP env to be an object.")?;
-        env.insert(TOKEN_ENV.into(), json!(format!("${{{TOKEN_ENV}:-}}")));
-        env.insert(URL_ENV.into(), json!(format!("${{{URL_ENV}:-}}")));
-        let object = managed.as_object_mut().unwrap();
-        if !object.contains_key("mode") && !object.contains_key("required") {
-            object.insert("mode".into(), json!("optional"));
-        }
-        object
-            .entry("framing")
-            .or_insert(json!("line_delimited_json"));
-    }
-    if remove {
-        servers.remove(SERVER_NAME);
-    } else {
-        servers.insert(SERVER_NAME.into(), managed);
-    }
-    let updated = serde_json::to_vec_pretty(&config).unwrap();
-    if config == serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null) {
-        return Ok(());
-    }
-    // Keep the user's exact original once. Never print config contents or
-    // credentials. Existing servers, policy and authentication stay in place.
-    if !bytes.is_empty() {
-        let backup = path.with_extension("json.before-velum-tools");
-        if !backup.exists() {
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&backup)
-                .map_err(|_| "Cannot preserve the original provider configuration.")?;
-            file.write_all(&bytes)
-                .map_err(|_| "Cannot save provider configuration backup.")?;
-        }
-    }
-    if (path.exists()
-        && std::fs::read(path).map_err(|_| "Cannot recheck provider settings.")? != bytes)
-        || (!path.exists() && !bytes.is_empty())
-    {
-        return Err(
-            "Provider settings changed while connecting. Retry to preserve the latest edits."
-                .into(),
-        );
-    }
-    crate::storage::write_bytes(path, &updated)
 }
 
 #[tauri::command]
@@ -909,7 +695,7 @@ pub fn agent_tools_status(app: AppHandle) -> Value {
         let configured=provider_config(provider).and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v|v["mcpServers"][SERVER_NAME]["args"]==json!(["--velum-tool-stdio"]) || (provider==crate::providers::Provider::Muse && v["mcp_servers"][SERVER_NAME]["args"]==json!(["--velum-tool-stdio"])));
         json!({"provider":provider,"installed":provider.resolve().is_some(),"registration":if matches!(provider, crate::providers::Provider::Codex | crate::providers::Provider::Claude | crate::providers::Provider::Bonsai | crate::providers::Provider::MiMo) {"per_turn"} else if configured {"configured"} else {"on_next_turn"}})
     }).collect();
-    json!({"permissions":inner.permissions.lock().unwrap().clone(),"ready":inner.url.lock().unwrap().is_some(),"browser_available":crate::tool_control::browser_available(),"native_available":cfg!(windows),"providers":providers,"connection_evidence":"Registration is not a successful connection. Each turn's diagnostics records MCP initialize and tool calls.","scope":"Selected project and current bot. Capabilities run on the Velum host with their own scoped permissions, separately from the CLI shell sandbox."})
+    json!({"permissions":inner.permissions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),"ready":inner.url.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some(),"browser_available":crate::tool_control::browser_available(),"native_available":cfg!(windows),"providers":providers,"connection_evidence":"Registration is not a successful connection. Each turn's diagnostics records MCP initialize and tool calls.","scope":"Selected project and current bot. Capabilities run on the Velum host with their own scoped permissions, separately from the CLI shell sandbox."})
 }
 
 #[tauri::command]
@@ -917,13 +703,21 @@ pub fn agent_tools_configure(app: AppHandle, permissions: Permissions) -> Result
     let state = app.state::<Bridge>();
     let inner = &state.0;
     crate::storage::write_json(&inner.config, &permissions)?;
-    *inner.permissions.lock().unwrap() = permissions;
+    *inner
+        .permissions
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = permissions;
     Ok(agent_tools_status(app.clone()))
 }
 
 pub fn context(app: &AppHandle) -> Value {
     let state = app.state::<Bridge>();
-    let current = state.0.permissions.lock().unwrap().clone();
+    let current = state
+        .0
+        .permissions
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
     json!({"enabled":current.enabled,"transport":"Velum per-turn MCP stdio adapter; successful initialize/tool calls appear in diagnostics","scope":"Selected project and current bot, under Velum host permissions. These are separate from the provider shell sandbox.","tools":if current.enabled {vec!["inspect_file","workspace_search","git_status","git_branches","git_diff","git_log","turn_diagnostics","vault_search","context_pack"]}else{vec![]},"delete_file":current.enabled&&current.file_delete,"vault_search":current.enabled&&current.vault_search,"swarm":current.enabled&&current.swarm,"isolated_browser":current.enabled&&current.browser&&crate::tool_control::browser_available(),"native_screenshot":current.enabled&&current.native_screenshot&&cfg!(windows),"native_input":current.enabled&&current.native_control&&cfg!(windows),"git_guidance":"If the CLI sandbox strips inherited Git config, use the host git_status tool. It trusts only the selected repository for that command.","availability":"Use discovered tools and actual tool results. A setting or registration alone does not prove a provider connected."})
 }
 
@@ -1055,190 +849,9 @@ pub(crate) fn handle_offline_mcp(request: &Value, id: &Value) -> Value {
     }
 }
 
+mod providers;
+mod tools;
+use providers::*;
+use tools::*;
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn mimo_overlay_registers_only_the_stdio_adapter() {
-        let overlay: Value =
-            serde_json::from_str(&mimo_mcp_overlay(Path::new(r"C:/Velum/velum-code.exe"))).unwrap();
-        let server = &overlay["mcp"][SERVER_NAME];
-        assert_eq!(server["type"], "local");
-        assert_eq!(
-            server["command"],
-            json!([r"C:/Velum/velum-code.exe", "--velum-tool-stdio"])
-        );
-        assert!(!overlay.to_string().contains(TOKEN_ENV));
-    }
-    #[test]
-    fn managed_registration_preserves_settings_backups_policy_and_other_servers() {
-        let dir = std::env::temp_dir().join(format!("velum-mcp-config-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("settings.json");
-        let exe = dir.join("velum-code.exe");
-        let original = br#"{"theme":"dark","mcpServers":{"existing":{"command":"test-server"}}}"#;
-        std::fs::write(&path, original).unwrap();
-        update_provider_config(&path, &exe, false, true).unwrap();
-        let backup = path.with_extension("json.before-velum-tools");
-        assert_eq!(std::fs::read(&backup).unwrap(), original);
-        let mut config: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(config["theme"], "dark");
-        assert_eq!(config["schema_version"], 1);
-        assert_eq!(
-            config["mcpServers"][SERVER_NAME]["env"][TOKEN_ENV],
-            "${VELUM_TOOL_TOKEN:-}"
-        );
-        assert_eq!(config["mcpServers"]["existing"]["command"], "test-server");
-        config["mcpServers"][SERVER_NAME]["enabled"] = json!(false);
-        std::fs::write(&path, config.to_string()).unwrap();
-        update_provider_config(&path, &dir.join("new/velum-code.exe"), false, true).unwrap();
-        let updated: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(updated["mcpServers"][SERVER_NAME]["enabled"], false);
-        update_provider_config(&path, &exe, true, true).unwrap();
-        let removed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(removed["mcpServers"].get(SERVER_NAME).is_none());
-        assert_eq!(removed["mcpServers"]["existing"]["command"], "test-server");
-        assert_eq!(std::fs::read(&backup).unwrap(), original);
-        for invalid in ["not json".to_owned(), json!({"mcpServers":{"velum_code":{"command":"other.exe","args":["--velum-tool-stdio"]}}}).to_string()] {
-            std::fs::write(&path, &invalid).unwrap();
-            assert!(update_provider_config(&path, &exe, false, true).is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
-        }
-        std::fs::write(
-            &path,
-            r#"{"schema_version":1,"mcp_servers":{"existing":{"command":"test-server"}}}"#,
-        )
-        .unwrap();
-        update_provider_config(&path, &exe, false, true).unwrap();
-        let legacy: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert!(legacy.get("mcpServers").is_none());
-        assert!(legacy["mcp_servers"][SERVER_NAME].is_object());
-        let ambiguous = r#"{"schema_version":1,"mcpServers":{},"mcp_servers":{}}"#;
-        std::fs::write(&path, ambiguous).unwrap();
-        assert!(update_provider_config(&path, &exe, false, true).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), ambiguous);
-        std::fs::remove_file(path).unwrap();
-        std::fs::remove_file(backup).unwrap();
-        std::fs::remove_dir(dir).unwrap();
-    }
-    #[test]
-    fn live_usage_reports_counts_without_finishing_or_overwriting_a_finished_turn() {
-        for provider in [
-            crate::providers::Provider::Muse,
-            crate::providers::Provider::Codex,
-            crate::providers::Provider::Claude,
-            crate::providers::Provider::Antigravity,
-        ] {
-            let mut measured = Measurement::new(provider, 1000);
-            assert!(measured.value()["tokens_per_second"].is_null());
-            let usage = crate::provider_usage::TurnUsage {
-                output_tokens: Some(125),
-                elapsed_ms: Some(2500),
-                ..Default::default()
-            };
-            measured.observe_usage(usage.clone(), "provider fixture counters");
-            assert_eq!(measured.counters, Some(usage));
-            assert_eq!(measured.elapsed_ms, 2500);
-            assert_eq!(measured.counter_source, "provider fixture counters");
-            assert_eq!(measured.value()["tokens_per_second"], 50.0);
-            assert!(!measured.finished);
-            measured.finished = true;
-            let completed = measured.clone();
-            measured.observe_usage(crate::provider_usage::TurnUsage::zero(), "late snapshot");
-            assert_eq!(measured, completed);
-        }
-    }
-    #[test]
-    fn measurement_rate_uses_reported_output_and_host_duration() {
-        let mut m = Measurement::new(crate::providers::Provider::Muse, 1000);
-        m.elapsed_ms = 2500;
-        m.counters = Some(crate::provider_usage::TurnUsage {
-            output_tokens: Some(125),
-            ..Default::default()
-        });
-        assert_eq!(m.value()["tokens_per_second"], 50.0);
-        m.elapsed_ms = 0;
-        assert!(m.value()["tokens_per_second"].is_null());
-        m.elapsed_ms = 1000;
-        m.counters = None;
-        assert!(m.value()["tokens_per_second"].is_null());
-    }
-    #[test]
-    fn input_schema_rejects_extra_keys_and_invalid_types() {
-        let schema = json!({"properties":{"path":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":8}},"required":["path"]});
-        assert!(validate_arguments(&json!({"path":"a","limit":4}), &schema).is_ok());
-        for args in [
-            json!({}),
-            json!({"path":"a","shell":"bad"}),
-            json!({"path":4}),
-            json!({"path":"a","limit":100}),
-        ] {
-            assert!(validate_arguments(&args, &schema).is_err());
-        }
-    }
-    #[test]
-    fn grants_are_scoped_to_the_turn_and_revocation_wins_over_yolo() {
-        let current = Permissions::default();
-        let scope = Scope {
-            workspace: std::env::temp_dir().join("velum-permissions-project"),
-            bot: None,
-            shared_vault: true,
-            permissions: current.clone(),
-            revoked: AtomicBool::new(false),
-            measurement: Arc::new(Mutex::new(Measurement::default())),
-            started: Mutex::new(Instant::now()),
-            searches: Mutex::new(HashMap::new()),
-        };
-        assert!(allowed(&scope, &current, "delete_file"));
-        assert!(!allowed(&scope, &current, "native_input"));
-        let disabled = Permissions {
-            file_delete: false,
-            ..current.clone()
-        };
-        assert!(!allowed(&scope, &disabled, "delete_file"));
-        scope.revoked.store(true, Ordering::Relaxed);
-        for name in [
-            "inspect_file",
-            "workspace_search",
-            "delete_file",
-            "vault_search",
-            "git_status",
-            "git_branches",
-            "git_diff",
-            "git_log",
-            "turn_diagnostics",
-            "native_windows",
-        ] {
-            assert!(!allowed(&scope, &current, name));
-        }
-    }
-    #[test]
-    fn offline_mcp_handles_initialize_and_tools_list_gracefully() {
-        let init_req = json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {"protocolVersion": "2024-11-05"}
-        });
-        let res = handle_offline_mcp(&init_req, &json!(1));
-        assert_eq!(res["result"]["serverInfo"]["name"], "velum_code");
-        assert_eq!(res["result"]["protocolVersion"], "2024-11-05");
-
-        let tools_req = json!({
-            "jsonrpc": "2.0",
-            "id": "req-2",
-            "method": "tools/list"
-        });
-        let res = handle_offline_mcp(&tools_req, &json!("req-2"));
-        assert_eq!(res["result"]["tools"], json!([]));
-
-        let call_req = json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "tools/call",
-            "params": {"name": "git_status"}
-        });
-        let res = handle_offline_mcp(&call_req, &json!(3));
-        assert_eq!(res["error"]["code"], -32000);
-    }
-}
+mod tests;

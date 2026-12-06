@@ -192,7 +192,7 @@ test("assignment exposes cron controls and scheduler actions do not silently sen
   await page.getByRole("button", { name: "Save bot", exact: true }).click();
   await page.getByRole("button", { name: "Close bots" }).click();
   await page.getByRole("button", { name: "Kanban", exact: true }).click();
-  await page.getByRole("button", { name: "Add task to Backlog" }).click();
+  await page.getByRole("button", { name: "Add task to Backlog", exact: true }).click();
   await page.getByLabel("Title", { exact: true }).fill("Review implementation");
   await page
     .getByLabel("Assigned bot", { exact: true })

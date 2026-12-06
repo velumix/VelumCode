@@ -99,12 +99,16 @@ impl Store {
         })
     }
     fn get(&self, refresh: bool, fetch: impl FnOnce() -> Result<String, String>) -> View {
-        let mut cache = self.cache.lock().unwrap();
-        if cache.view.is_none() {
-            cache.view = Some(self.load());
-        }
+        let mut cache = self
+            .cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let current = match cache.view.clone() {
+            Some(view) => view,
+            None => self.load(),
+        };
+        cache.view = Some(current.clone());
         let time = now();
-        let current = cache.view.as_ref().unwrap().clone();
         let fresh = current.fetched_at > 0
             && time >= current.fetched_at
             && time - current.fetched_at < 3600;

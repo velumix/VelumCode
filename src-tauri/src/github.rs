@@ -37,7 +37,10 @@ impl GitHubState {
         }
         if let Ok(bytes) = fs::read(&self.config_path) {
             if bytes.len() <= MAX_CONFIG_BYTES {
-                if let Ok(creds) = serde_json::from_slice::<GitHubCredentials>(&bytes) {
+                let Ok(plain) = crate::secret::open(&bytes) else {
+                    return GitHubCredentials::default();
+                };
+                if let Ok(creds) = serde_json::from_slice::<GitHubCredentials>(&plain) {
                     return creds;
                 }
             }
@@ -50,7 +53,8 @@ impl GitHubState {
             .access
             .lock()
             .map_err(|_| "Settings lock unavailable")?;
-        crate::storage::write_json(&self.config_path, creds)
+        let json = serde_json::to_vec(creds).map_err(|error| error.to_string())?;
+        crate::storage::write_bytes(&self.config_path, &crate::secret::seal(&json)?)
     }
 }
 
@@ -839,5 +843,46 @@ mod tests {
         let creds = GitHubCredentials::default();
         assert!(creds.token.is_none());
         assert!(creds.preferred_auth.is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saved_github_credentials_are_protected_at_rest() {
+        let root =
+            std::env::temp_dir().join(format!("velum-github-creds-{}", uuid::Uuid::new_v4()));
+        let state = GitHubState::new(root.clone());
+        state
+            .save_credentials(&GitHubCredentials {
+                token: Some("ghp_secret_token_value".into()),
+                preferred_auth: Some("pat".into()),
+            })
+            .unwrap();
+        let raw = fs::read(&state.config_path).unwrap();
+        assert!(
+            !raw.windows(4).any(|window| window == b"ghp_"),
+            "the token must not be stored in plaintext"
+        );
+        let loaded = state.load_credentials();
+        assert_eq!(loaded.token.as_deref(), Some("ghp_secret_token_value"));
+        assert_eq!(loaded.preferred_auth.as_deref(), Some("pat"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn legacy_plaintext_github_credentials_still_load() {
+        let root =
+            std::env::temp_dir().join(format!("velum-github-legacy-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("github.json"),
+            br#"{"token":"legacy-token","preferred_auth":"pat"}"#,
+        )
+        .unwrap();
+        let state = GitHubState::new(root.clone());
+        assert_eq!(
+            state.load_credentials().token.as_deref(),
+            Some("legacy-token")
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 }

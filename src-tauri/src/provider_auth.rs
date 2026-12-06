@@ -48,11 +48,19 @@ fn is_active_phase(phase: &str) -> bool {
 }
 impl Session {
     fn active(&self) -> bool {
-        is_active_phase(self.snapshot.lock().unwrap().phase)
+        is_active_phase(
+            self.snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .phase,
+        )
     }
     fn finish(&self, phase: &'static str, message: &'static str) {
         {
-            let mut state = self.snapshot.lock().unwrap();
+            let mut state = self
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if !is_active_phase(state.phase) {
                 return;
             }
@@ -65,7 +73,12 @@ impl Session {
         self.stop();
     }
     fn stop(&self) {
-        if let Some(mut child) = self.child.lock().unwrap().take() {
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             if child.try_wait().ok().flatten().is_none() {
                 #[cfg(windows)]
                 if let Some(pid) = child.process_id() {
@@ -87,7 +100,10 @@ impl Session {
             .map_err(|_| "The sign-in session ended. Start again.".into())
     }
     fn child_success(&self) -> Option<bool> {
-        let mut guard = self.child.lock().unwrap();
+        let mut guard = self
+            .child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let child = guard.as_mut()?;
         match child.try_wait() {
             Ok(Some(status)) => {
@@ -119,14 +135,19 @@ pub struct ClaudeAuthStatus {
 pub struct AuthState(Mutex<Option<Arc<Session>>>);
 impl AuthState {
     pub fn shutdown(&self) {
-        if let Some(session) = self.0.lock().unwrap().take() {
+        if let Some(session) = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
             session.finish("cancelled", "Sign-in cancelled.");
         }
     }
     fn session(&self, id: &str) -> Result<Arc<Session>, String> {
         self.0
             .lock()
-            .unwrap()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
             .filter(|s| s.id == id)
             .cloned()
@@ -258,7 +279,10 @@ pub fn antigravity_login_start(
         .master
         .try_clone_reader()
         .map_err(|_| "Could not read sign-in progress.")?;
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = state
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(previous) = guard.take() {
         previous.finish("cancelled", "Sign-in restarted.");
     }
@@ -309,7 +333,10 @@ pub fn antigravity_login_start(
             }
             if screen.contains("authorization code") {
                 if let Some(url) = authorization_url(&screen) {
-                    let mut state = reading.snapshot.lock().unwrap();
+                    let mut state = reading
+                        .snapshot
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     if state.phase == "starting" {
                         *state = Snapshot {
                             phase: "code",
@@ -337,7 +364,11 @@ pub fn antigravity_login_start(
             if !session.active() {
                 break;
             }
-            let phase = session.snapshot.lock().unwrap().phase;
+            let phase = session
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .phase;
             if phase == "verifying" {
                 let since = checking_since.get_or_insert_with(Instant::now);
                 if verified(&path, &session) {
@@ -367,7 +398,12 @@ pub fn antigravity_login_start(
 }
 #[tauri::command]
 pub fn antigravity_login_status(state: State<AuthState>, id: String) -> Result<Snapshot, String> {
-    Ok(state.session(&id)?.snapshot.lock().unwrap().clone())
+    Ok(state
+        .session(&id)?
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone())
 }
 #[tauri::command]
 pub fn antigravity_login_submit(
@@ -384,7 +420,10 @@ pub fn antigravity_login_submit(
     }
     let session = state.session(&id)?;
     {
-        let mut state = session.snapshot.lock().unwrap();
+        let mut state = session
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if state.phase != "code" {
             return Err(
                 "This sign-in is not waiting for a code. Start again if it expired.".into(),
@@ -403,7 +442,10 @@ pub fn antigravity_login_submit(
 }
 #[tauri::command]
 pub fn antigravity_login_cancel(state: State<AuthState>, id: String) {
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = state
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.as_ref().is_some_and(|s| s.id == id) {
         if let Some(session) = guard.take() {
             session.finish("cancelled", "Sign-in cancelled.");
@@ -590,7 +632,10 @@ pub fn claude_login_start(
         .master
         .try_clone_reader()
         .map_err(|_| "Could not read sign-in progress.")?;
-    let mut guard = state.0.lock().unwrap();
+    let mut guard = state
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(previous) = guard.take() {
         previous.finish("cancelled", "Sign-in restarted.");
     }
@@ -635,7 +680,10 @@ pub fn claude_login_start(
             if claude_authorization_url(&screen).is_some()
                 || screen.to_ascii_lowercase().contains("browser")
             {
-                let mut state = reading.snapshot.lock().unwrap();
+                let mut state = reading
+                    .snapshot
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if state.phase == "starting" {
                     // The printed link is the manual fallback that ends in a
                     // code to paste; it is not offered here.
@@ -687,7 +735,11 @@ pub fn claude_login_start(
                 }
                 break;
             }
-            let phase = session.snapshot.lock().unwrap().phase;
+            let phase = session
+                .snapshot
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .phase;
             if phase == "starting" && started.elapsed() > Duration::from_secs(30) {
                 session.finish(
                     "error",
@@ -710,7 +762,12 @@ pub fn claude_login_start(
 
 #[tauri::command]
 pub fn claude_login_status(state: State<AuthState>, id: String) -> Result<Snapshot, String> {
-    Ok(state.session(&id)?.snapshot.lock().unwrap().clone())
+    Ok(state
+        .session(&id)?
+        .snapshot
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone())
 }
 
 #[tauri::command]

@@ -33,6 +33,7 @@ mod pty;
 mod remote;
 mod remote_auth;
 mod runner;
+mod secret;
 mod session_log;
 mod skill_catalog;
 mod skill_github;
@@ -51,6 +52,54 @@ mod workspace_tools;
 use pty::PtyState;
 use runner::AgentState;
 use tauri::Manager;
+
+/// Append one crash line, rotating the log once it grows past a megabyte.
+fn append_crash_log(directory: &std::path::Path, line: &str) {
+    let path = directory.join("crash.log");
+    if std::fs::metadata(&path).is_ok_and(|metadata| metadata.len() > 1_048_576) {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    {
+        use std::io::Write;
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// Keep panic evidence on disk instead of losing it with the process. The
+/// default hook still runs, so the console output is unchanged.
+fn install_panic_hook(config_dir: std::path::PathBuf) {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let location = info
+            .location()
+            .map(|location| {
+                format!(
+                    "{}:{}:{}",
+                    location.file(),
+                    location.line(),
+                    location.column()
+                )
+            })
+            .unwrap_or_else(|| "unknown location".into());
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|message| (*message).to_string())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "non-string panic payload".into());
+        let line = format!(
+            "{} panic at {location}: {message}\n",
+            chrono::Utc::now().to_rfc3339()
+        );
+        append_crash_log(&config_dir, &line);
+        eprintln!("{line}");
+        default(info);
+    }));
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -87,6 +136,12 @@ pub fn run() {
         .manage(AgentState::default())
         .manage(session_log::SessionLog::default())
         .setup(|app| {
+            let config_dir = std::env::var_os("MUSE_CODE_CONFIG_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| app.path().app_config_dir().ok());
+            if let Some(config_dir) = config_dir {
+                install_panic_hook(config_dir);
+            }
             updates::setup(app.handle())?;
             memory::setup(app.handle());
             bots::setup(app.handle());
@@ -238,4 +293,27 @@ fn shutdown(app: &tauri::AppHandle) {
     history::shutdown(app);
     app.state::<PtyState>().shutdown();
     app.state::<provider_auth::AuthState>().shutdown();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crash_log_appends_and_rotates_after_a_megabyte() {
+        let directory =
+            std::env::temp_dir().join(format!("velum-crash-log-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        append_crash_log(&directory, "first panic\n");
+        append_crash_log(&directory, "second panic\n");
+        let path = directory.join("crash.log");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "first panic\nsecond panic\n"
+        );
+        std::fs::write(&path, vec![b'x'; 1_048_577]).unwrap();
+        append_crash_log(&directory, "after rotation\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "after rotation\n");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

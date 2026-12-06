@@ -190,7 +190,10 @@ impl Store {
             .join(format!("{:x}.json", Sha256::digest(name.as_bytes()))))
     }
     pub fn request(&self, workspace: &str, request: Request) -> Result<Board, String> {
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let path = self.path(workspace)?;
         let mut board = match fs::File::open(&path) {
             Ok(file) => {
