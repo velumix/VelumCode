@@ -37,8 +37,9 @@ them; you may stop using and uninstall the app.
 
 ## 3. Software license and third-party rights
 
-**[PROJECT_LICENSE_DECISION_REQUIRED]** The publisher must specify the approved
-application license and its scope before this section becomes effective.
+**Project license: Apache-2.0.** The application source is licensed under the
+Apache License 2.0 (see [LICENSE](LICENSE)). The publisher must still confirm how
+these terms apply to distributed builds before this section becomes effective.
 
 For a proprietary distribution, the proposed grant is a non-exclusive license
 to install and use authorized copies of the executable on devices you own or

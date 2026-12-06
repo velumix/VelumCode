@@ -24,12 +24,11 @@ Do not derive these facts from the developer's timezone or computer username.
 Check authority to license all original code, outside contributions and assets.
 Review any employer/client ownership obligations before granting rights.
 
-The repo currently has no project license. Public visibility alone does not
-grant general reuse rights; see [GitHub's repository licensing guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository).
-Choose an open source license only when the owner intends that grant. For a
-proprietary app, finalize the executable grant and source/distribution restrictions.
-For open source, keep the license's permissions intact and adapt the terms so
-they do not narrow those rights. Set package metadata and SDK packaging to match;
+The project source is licensed under Apache-2.0 (root [LICENSE](../LICENSE));
+the plugin SDK carries the same license. Public visibility alone would not
+grant reuse rights; see [GitHub's repository licensing guidance](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository).
+Keep the license's permissions intact and adapt the terms so they do not narrow
+those rights. Keep package metadata and SDK packaging matching the license;
 include its approved `LICENSE` in a published SDK package. Do not claim ownership
 of third-party components or generated output that the publisher does not own.
 

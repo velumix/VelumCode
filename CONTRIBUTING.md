@@ -1,18 +1,16 @@
 # Contributing to Velum Code
 
-## Licensing is still being decided
+## Licensing
 
-The main application and plugin SDK do not yet have a project license. Read
-[LEGAL.md](LEGAL.md) before assuming this repository grants open source reuse
-rights. A contribution is not automatically a copyright assignment, and this
-document does not introduce a contributor license agreement.
+The application and plugin SDK are licensed under the Apache License 2.0
+(see [LICENSE](LICENSE)). Contributions intentionally submitted for inclusion
+are accepted under the same terms, as Section 5 of the license describes; this
+document introduces no separate contributor license agreement or copyright
+assignment.
 
-Before merging outside code, the maintainer must choose a project license and
-an inbound contribution policy, confirm the contributor has authority to submit
-the work, and preserve any third-party notices. Existing contributors' rights
-must be checked before changing the license of their work. Ideas and ordinary
-bug reports can still be discussed in the issue tracker; keep them free of
-confidential material.
+Before submitting, confirm you have authority to license the work and preserve
+any third-party notices. Ideas and ordinary bug reports can still be discussed
+in the issue tracker; keep them free of confidential material.
 
 ## Workflow
 

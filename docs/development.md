@@ -164,7 +164,7 @@ license/NOTICE texts from locked local dependencies and pinned upstream notices.
 `npm run legal:notices:check` verifies the generated files without changing them;
 `npm run legal:check` checks links, fingerprints and source-archive/resource inclusion.
 Use `npm run legal:release` before a final public release; it intentionally rejects
-the current unfinished publisher/license/acceptance fields. These are document
+the current unfinished publisher/contact/acceptance fields. These are document
 and packaging checks, not a legal certification.
 
 Windows bundles include notices and unmodified covered-source archives. The

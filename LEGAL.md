@@ -15,17 +15,15 @@ name has not yet been confirmed as the legal person or company publishing the ap
 
 ## Application source license
 
-This repository currently has **no project software license**. Public source,
-a download link, and a terms draft do not establish an open source license.
-No new permission to modify or redistribute Velum-owned source or brand assets
-is granted by these draft documents. Rights granted by GitHub's own terms,
-mandatory law, or a separate agreement are unaffected.
+The application source is licensed under the **Apache License 2.0**
+(see [LICENSE](LICENSE)); the plugin SDK is licensed the same way
+(Copyright 2026 Velumix). The license does not grant rights to the Velum name,
+logos or other brand assets beyond its trademark clause.
 
-The publisher must choose and approve a project license before distributing
-the project as open source. If the app will be proprietary, the publisher must
-instead finalize its executable license and distribution terms. The plugin SDK
-also needs an explicit licensing decision before publishing it as a package.
-Third-party software retains its own licenses regardless of this choice.
+The publisher must still confirm authority to license all original code,
+outside contributions and assets under this license, and finalize the
+distribution terms for built installers. Third-party software retains its own
+licenses regardless of this choice.
 
 ## Independent product
 
