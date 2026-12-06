@@ -51,8 +51,7 @@ fn validate(profile: &Value) -> Result<(), String> {
     Ok(())
 }
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let config = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let config = crate::paths::config_dir_override()
         .unwrap_or(app.path().app_config_dir()?);
     app.manage(PreferenceStore {
         path: config.join("appearance.json"),

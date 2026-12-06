@@ -18,6 +18,7 @@ mod memory_v2;
 mod message_queue;
 mod muse_msp;
 mod muse_view;
+mod paths;
 mod plugin_catalog;
 mod plugin_github;
 mod plugins;
@@ -114,7 +115,7 @@ pub fn run() {
     // Explicit native QA instances have their own configuration, WebView and
     // single-instance identity. They never forward to the user's live app.
     if std::env::var_os("VELUM_ISOLATED_TEST").is_some() {
-        if let Some(directory) = std::env::var_os("MUSE_CODE_CONFIG_DIR") {
+        if let Some(directory) = paths::config_dir_override() {
             use sha2::Digest;
             let tag = format!(
                 "{:x}",
@@ -136,8 +137,7 @@ pub fn run() {
         .manage(AgentState::default())
         .manage(session_log::SessionLog::default())
         .setup(|app| {
-            let config_dir = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-                .map(std::path::PathBuf::from)
+            let config_dir = paths::config_dir_override()
                 .or_else(|| app.path().app_config_dir().ok());
             if let Some(config_dir) = config_dir {
                 install_panic_hook(config_dir);

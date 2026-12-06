@@ -45,6 +45,7 @@
 ## Development
 
 - [Development guide](development.md): prerequisites, architecture, standalone Tauri builds, and test suites.
+- [Legacy MuseCode identifiers](legacy-identifiers.md): which machine-facing names are kept, why, and how to rename safely later.
 - [Contributing](../CONTRIBUTING.md): workflow and contribution/license status.
 - [Brand notes](brand.md): background-free crystal `V` master, icon pipeline, and NSIS artwork.
 - [Windows workspace standard](windows-workspace-standard-2026-09-29.md): local repository organization.

@@ -153,8 +153,7 @@ pub fn sync(app: &tauri::AppHandle, workspace: &str, board: &kanban::Board) -> R
     Ok(())
 }
 pub fn setup(app: &tauri::AppHandle) {
-    let root = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let root = crate::paths::config_dir_override()
         .or_else(|| app.path().app_config_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
     app.manage(Store::load(root.join("automation.json")));

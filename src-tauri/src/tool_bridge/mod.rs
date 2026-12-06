@@ -239,7 +239,7 @@ impl Registration {
                 .registration
                 .lock()
                 .map_err(|_| "Provider registration is busy.")?;
-            if std::env::var_os("MUSE_CODE_CONFIG_DIR").is_none() {
+            if crate::paths::config_dir_override().is_none() {
                 register_provider(provider, false)?;
             }
         }
@@ -248,8 +248,7 @@ impl Registration {
 }
 
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let config = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let config = crate::paths::config_dir_override()
         .unwrap_or(app.path().app_config_dir()?)
         .join("agent-tools.json");
     let permissions = std::fs::read(&config)
@@ -732,7 +731,7 @@ pub fn agent_tools_disconnect(
         .registration
         .lock()
         .map_err(|_| "Registration is busy.")?;
-    if std::env::var_os("MUSE_CODE_CONFIG_DIR").is_some() {
+    if crate::paths::config_dir_override().is_some() {
         return Err("Provider configuration is isolated in this test instance.".into());
     }
     register_provider(provider, true)?;

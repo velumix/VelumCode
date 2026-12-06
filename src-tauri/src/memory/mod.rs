@@ -198,8 +198,8 @@ pub struct Store {
     pub(crate) v2: crate::memory_v2::Store2,
 }
 pub fn setup(app: &AppHandle) {
-    let root = if let Some(config) = std::env::var_os("MUSE_CODE_CONFIG_DIR") {
-        PathBuf::from(config).join("vault")
+    let root = if let Some(config) = crate::paths::config_dir_override() {
+        config.join("vault")
     } else {
         app.path()
             .document_dir()

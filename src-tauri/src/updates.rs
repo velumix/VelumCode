@@ -174,8 +174,7 @@ fn publish(app: &AppHandle, change: impl FnOnce(&mut Status)) -> Status {
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     app.plugin(tauri_plugin_updater::Builder::new().build())?;
-    let directory = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let directory = crate::paths::config_dir_override()
         .unwrap_or(app.path().app_config_dir()?);
     let path = directory.join("updates.json");
     let mut preferences: Preferences = std::fs::read(&path)

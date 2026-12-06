@@ -524,8 +524,7 @@ pub struct Content {
 
 pub fn setup(app: &tauri::AppHandle) {
     use tauri::Manager;
-    let root = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let root = crate::paths::config_dir_override()
         .unwrap_or_else(|| app.path().app_config_dir().expect("app config directory"))
         .join("skills");
     app.manage(SkillState::load(root));

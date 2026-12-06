@@ -28,8 +28,7 @@ struct KeyFile {
 }
 
 pub fn setup(app: &tauri::AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let config = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let config = crate::paths::config_dir_override()
         .unwrap_or(app.path().app_config_dir()?);
     let path = config.join("subq.json");
     *KEY_FILE

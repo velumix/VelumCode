@@ -372,9 +372,9 @@ pub(crate) fn build_command_with_args(muse_path: &Path, args: &[String]) -> Comm
                 "-NoLogo",
                 "-NoProfile",
                 "-Command",
-                "$cliArgs = @(ConvertFrom-Json -InputObject $env:VELUM_CLI_ARGS); & $env:MUSE_CODE_CLI @cliArgs; exit $LASTEXITCODE",
+                "$cliArgs = @(ConvertFrom-Json -InputObject $env:VELUM_CLI_ARGS); & $env:VELUM_CODE_CLI @cliArgs; exit $LASTEXITCODE",
             ]);
-            cmd.env("MUSE_CODE_CLI", muse_path);
+            cmd.env("VELUM_CODE_CLI", muse_path);
             cmd.env(
                 "VELUM_CLI_ARGS",
                 serde_json::to_string(args).unwrap_or_else(|_| "[]".into()),

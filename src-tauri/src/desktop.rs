@@ -59,8 +59,7 @@ fn status(state: &DesktopState) -> DesktopStatus {
 pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // Useful for isolated native integration runs; normal installations use
     // the standard per-user application configuration directory.
-    let config_dir = std::env::var_os("MUSE_CODE_CONFIG_DIR")
-        .map(PathBuf::from)
+    let config_dir = crate::paths::config_dir_override()
         .unwrap_or(app.path().app_config_dir()?);
     let preferences_path = config_dir.join("desktop.json");
     let preferences: Preferences = std::fs::read(&preferences_path)
