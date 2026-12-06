@@ -159,18 +159,62 @@ pub fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub fn close_to_tray(window: &tauri::Window, event: &tauri::WindowEvent) {
-    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-        if window.label() == "main"
-            && !window
+    if window.label() != "main" {
+        return;
+    }
+    match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            if !window
                 .state::<DesktopState>()
                 .quitting
                 .load(Ordering::SeqCst)
-            && window.app_handle().tray_by_id("muse").is_some()
-            && window.hide().is_ok()
-        {
-            api.prevent_close();
+                && window.app_handle().tray_by_id("muse").is_some()
+                && window.hide().is_ok()
+            {
+                api.prevent_close();
+                set_background_memory(window.app_handle(), true);
+            }
         }
+        // Tauri has no minimize event; a minimize arrives as a resize.
+        tauri::WindowEvent::Resized(_) => {
+            set_background_memory(window.app_handle(), window.is_minimized().unwrap_or(false));
+        }
+        _ => {}
     }
+}
+
+/// While the window sits in the tray or minimized, ask WebView2 to trim its
+/// working set. Unlike TrySuspend this keeps script running, so background
+/// turns still stream events and fire notifications.
+fn set_background_memory(app: &AppHandle, low: bool) {
+    static LOW: AtomicBool = AtomicBool::new(false);
+    if LOW.swap(low, Ordering::SeqCst) == low {
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.with_webview(move |webview| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+            };
+            use windows_core::Interface;
+            // ICoreWebView2_19 needs runtime 1.0.2210+; older runtimes keep the default.
+            if let Ok(core) = webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_19>())
+            {
+                let _ = core.SetMemoryUsageTargetLevel(if low {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                } else {
+                    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                });
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (app, low);
 }
 
 pub fn show(app: &AppHandle, tab_id: Option<String>) {
@@ -185,6 +229,7 @@ pub fn show(app: &AppHandle, tab_id: Option<String>) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(id);
         }
     }
+    set_background_memory(app, false);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();

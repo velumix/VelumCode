@@ -76,7 +76,7 @@
 .bot-avatar-halo.status-error {
   opacity: 1;
   border-color: var(--danger, #ff6b5e) !important;
-  animation: avatar-halo-error 0.5s infinite ease-in-out;
+  animation: avatar-halo-error 0.5s 3 ease-in-out;
 }
 
 @keyframes avatar-halo-pulse {

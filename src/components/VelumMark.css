@@ -82,15 +82,13 @@
 }
 
 /* =========================================
-   STATUS: IDLE (Gentle Breathing Luminance)
+   STATUS: IDLE (Static)
+   Idle is where the app spends most of its time, and several marks are on
+   screen at once. Looping SVG-child animations can't run on the compositor,
+   so an idle "breathe" kept the webview restyling, laying out and painting
+   every frame (~70% of a core with nothing happening). Idle stays still;
+   only active states loop.
    ========================================= */
-.velum-mark.status-idle .velum-aura-disk {
-  animation: velum-breathe 4s infinite ease-in-out;
-}
-
-.velum-mark.status-idle .velum-specular-edge {
-  animation: velum-shimmer 4.8s infinite ease-in-out;
-}
 
 /* =========================================
    STATUS: STARTING (Spin-Up Convergence)
@@ -112,10 +110,6 @@
 /* =========================================
    STATUS: THINKING (Cognitive Neural Waves)
    ========================================= */
-.velum-mark.status-thinking {
-  filter: drop-shadow(0 0 8px rgba(168, 85, 247, 0.35));
-}
-
 .velum-mark.status-thinking .velum-aura-stop-0 { stop-color: #a855f7; stop-opacity: 0.45; }
 .velum-mark.status-thinking .velum-aura-stop-50 { stop-color: #38bdf8; stop-opacity: 0.25; }
 
@@ -149,10 +143,6 @@
 /* =========================================
    STATUS: WORKING (High-Energy Corona & Ring)
    ========================================= */
-.velum-mark.status-working {
-  filter: drop-shadow(0 0 10px rgba(96, 165, 250, 0.55));
-}
-
 .velum-mark.status-working .velum-aura-disk {
   opacity: 0.9;
   animation: velum-working-aura 1s infinite ease-in-out;
@@ -213,7 +203,7 @@
 .velum-mark.status-error .velum-aura-stop-50 { stop-color: #b91c1c; stop-opacity: 0.25; }
 
 .velum-mark.status-error .velum-prism-body {
-  animation: velum-error-jitter 0.6s infinite ease-in-out;
+  animation: velum-error-jitter 0.6s 3 ease-in-out;
 }
 
 /* =========================================
@@ -226,16 +216,6 @@
 /* =========================================
    KEYFRAMES
    ========================================= */
-@keyframes velum-breathe {
-  0%, 100% { transform: scale(0.92); opacity: 0.35; }
-  50% { transform: scale(1.05); opacity: 0.55; }
-}
-
-@keyframes velum-shimmer {
-  0%, 75%, 100% { opacity: 0.6; stroke-dasharray: 200; stroke-dashoffset: 0; }
-  85% { opacity: 1; stroke-width: 4.5px; }
-}
-
 @keyframes velum-spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
@@ -273,8 +253,8 @@
 }
 
 @keyframes velum-synapse {
-  0%, 100% { opacity: 0.6; stroke-width: 3.5px; }
-  50% { opacity: 1; stroke-width: 5.5px; filter: drop-shadow(0 0 6px #c084fc); }
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
 }
 
 @keyframes velum-working-aura {
@@ -283,8 +263,8 @@
 }
 
 @keyframes velum-working-edge {
-  0% { opacity: 0.8; stroke-width: 3.5px; }
-  100% { opacity: 1; stroke-width: 6px; filter: drop-shadow(0 0 8px #93c5fd); }
+  0% { opacity: 0.7; }
+  100% { opacity: 1; }
 }
 
 @keyframes velum-working-body {
