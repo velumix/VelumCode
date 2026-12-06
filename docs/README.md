@@ -10,7 +10,7 @@
 - [Bonsai 2 local GPU provider](bonsai.md): dual-server GPU setup (`:8080` + `:8090`), `<8GB` KV-cache automation profile, vision input, and 15-tool local MCP bridge (`:8081`).
 - [OpenCode provider](opencode.md): install, `provider/model` catalog, and tracked free/Go usage limits.
 - [MiMo Code provider](mimo.md): Xiaomi's OpenCode-based CLI, sign-in, models and YOLO mapping.
-- [SubQ provider](subq.md): API-only 4M-context Savant via the local bridge CLI, API-key setup, and chat-only scope.
+- [SubQ provider](subq.md): API-only 4M-context Savant via the local bridge CLI, API-key setup, and the bridge's chat-only scope (SubQ models gain tools under OpenCode).
 - [Token optimizer](token-optimizer.md): deterministic KV-cache prefix, Bonsai pre-compression, tool-output trimming, and FULL suite — ships as `src/tokenOptimizer.ts`.
 - [Troubleshooting and support](support.md): common problems and how to gather useful diagnostics.
 - [Data controls](data-controls.md): storage, retention, deletion, and uninstalling.

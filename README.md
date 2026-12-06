@@ -162,7 +162,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 -Build
 > [!IMPORTANT]
 > Always use `npx.cmd tauri build` (rather than plain `cargo build --release`) when producing standalone executables so `tauri/custom-protocol` embeds `dist/` instead of looking for `localhost:1420`.
 
-Architecture: **Tauri 2 + Rust** backend, **React 19 + TypeScript** frontend, **xterm.js + Windows ConPTY** embedded terminals, **axum** host tool & remote server, **SQLite** automation storage, and **Markdown + YAML** vaults. See [Development notes](docs/development.md) and [Brand notes](docs/brand.md).
+Architecture: **Tauri 2 + Rust** backend, **React 19 + TypeScript** frontend, **xterm.js + Windows ConPTY** embedded terminals, **axum** host tool & remote server, **SQLite-backed memory index**, **JSON automation storage**, and **Markdown + YAML** vaults. See [Development notes](docs/development.md) and [Brand notes](docs/brand.md).
 
 ## Where it stands
 
