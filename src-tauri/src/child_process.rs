@@ -7,11 +7,15 @@ use std::{
 };
 
 /// The job remains alive after the direct child exits, so closing it also
-/// terminates descendants that inherited stdout or stderr.
+/// terminates descendants that inherited stdout or stderr. [`Child::release`]
+/// clears that limit when a finished turn should leave background work running.
 pub struct Child {
     inner: std::process::Child,
     #[cfg(windows)]
     job: Option<std::os::windows::io::OwnedHandle>,
+    /// The tree was released to the background, so dropping this handle
+    /// must reap the direct child without terminating its descendants.
+    detached: bool,
 }
 impl Child {
     pub fn spawn(command: &mut Command) -> io::Result<Self> {
@@ -33,6 +37,7 @@ impl Child {
             inner,
             #[cfg(windows)]
             job: None,
+            detached: false,
         };
         #[cfg(windows)]
         {
@@ -70,6 +75,45 @@ impl Child {
             resume_initial_thread(child.inner.id())?;
         }
         Ok(child)
+    }
+
+    /// Stop owning this process tree without terminating it. The direct
+    /// child is reaped, but descendants that outlive it keep running as
+    /// background work (a dev server, a build) for a later turn to inspect.
+    pub fn release(mut self) {
+        #[cfg(windows)]
+        if let Some(job) = self.job.take() {
+            use std::os::windows::io::AsRawHandle;
+            use windows::Win32::{
+                Foundation::HANDLE,
+                System::JobObjects::{
+                    JobObjectExtendedLimitInformation, SetInformationJobObject,
+                    JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                },
+            };
+            // Clear KILL_ON_JOB_CLOSE before the last handle closes, or
+            // closing the job would terminate the descendants we keep.
+            let limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            // SAFETY: the job handle is live and owned here; the limits
+            // struct is plain data of the declared size.
+            let cleared = unsafe {
+                SetInformationJobObject(
+                    HANDLE(job.as_raw_handle()),
+                    JobObjectExtendedLimitInformation,
+                    (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    std::mem::size_of_val(&limits) as u32,
+                )
+            }
+            .is_ok();
+            if cleared {
+                drop(job);
+            } else {
+                // Never close a job that would still kill its processes;
+                // leaking the handle keeps the background work alive.
+                std::mem::forget(job);
+            }
+        }
+        self.detached = true;
     }
 }
 
@@ -165,6 +209,12 @@ impl DerefMut for Child {
 }
 impl Drop for Child {
     fn drop(&mut self) {
+        if self.detached {
+            // Released trees are background work; reap only the direct
+            // child and leave its descendants running.
+            let _ = self.inner.wait();
+            return;
+        }
         #[cfg(windows)]
         if let Some(job) = self.job.take() {
             drop(job);
@@ -214,6 +264,14 @@ impl SharedChild {
     pub fn stop(&self) {
         let child = self.0.lock().ok().and_then(|mut child| child.take());
         drop(child);
+    }
+    /// Hand this turn's process tree to the background instead of stopping
+    /// it, so long-running commands can be checked by a later turn.
+    pub fn release(&self) {
+        let child = self.0.lock().ok().and_then(|mut child| child.take());
+        if let Some(child) = child {
+            child.release();
+        }
     }
 }
 
@@ -336,6 +394,32 @@ impl<R: Read + PipeHandle> Pipe<R> {
         }
         Ok(activity)
     }
+    /// Read to EOF, discarding output. Blocks, so the caller runs it on a
+    /// background thread once the owning turn has ended.
+    fn drain(mut self) {
+        #[cfg(unix)]
+        unsafe {
+            // Polling set the descriptor nonblocking; a drain thread can
+            // block instead of spinning.
+            let fd = self.reader.as_raw_fd();
+            let flags = libc::fcntl(fd, libc::F_GETFL);
+            if flags >= 0 {
+                libc::fcntl(fd, libc::F_SETFL, flags & !libc::O_NONBLOCK);
+            }
+        }
+        let mut buffer = [0u8; 8192];
+        loop {
+            match self.reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -365,6 +449,16 @@ impl Output {
     }
     pub fn closed(&self) -> bool {
         self.stdout.closed && self.stderr.as_ref().is_none_or(|pipe| pipe.closed)
+    }
+    /// Keep inherited pipes drained after the owning turn ended. A
+    /// background descendant that still holds stdout or stderr open would
+    /// otherwise stop on a broken pipe or SIGPIPE at its next write.
+    pub fn drain_in_background(self) {
+        let Output { stdout, stderr } = self;
+        std::thread::spawn(move || stdout.drain());
+        if let Some(stderr) = stderr {
+            std::thread::spawn(move || stderr.drain());
+        }
     }
 }
 
@@ -474,6 +568,15 @@ pub(crate) mod tests {
             );
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+    fn terminate(pid: u32) {
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(0x08000000)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
     pub const SPAWN_DESCENDANT: &str = r#"
 $taskInfo = New-Object System.Diagnostics.ProcessStartInfo
@@ -625,6 +728,34 @@ Start-Sleep -Seconds 60
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn releasing_a_finished_turn_keeps_descendants_running() {
+        let fixture = Fixture::new(
+            r#"
+[Console]::Out.WriteLine('descendant ready')
+[IO.File]::WriteAllText($pidFile, [string]$PID)
+Start-Sleep -Seconds 60
+"#,
+        );
+        // `start /B` inherits the shim's pipes, like an agent shell that
+        // backgrounds a long command.
+        let mut command = Command::new("cmd.exe");
+        command.raw_arg("/D /S /C \"start \"\" /B powershell.exe -NoProfile -ExecutionPolicy Bypass -File fixture.ps1 pids.txt\"")
+            .current_dir(&fixture.directory).creation_flags(0x08000000)
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = Child::spawn(&mut command).unwrap();
+        let output = Output::new(child.stdout.take().unwrap(), child.stderr.take()).unwrap();
+        let pids = fixture.recorded_pids();
+        // The shim exits while the descendant still holds both pipes.
+        child.wait().unwrap();
+        child.release();
+        output.drain_in_background();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(pids[0]), "released descendant was terminated");
+        terminate(pids[0]);
+        assert_stopped(&pids);
     }
 
     #[test]

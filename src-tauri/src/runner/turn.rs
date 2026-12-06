@@ -506,9 +506,17 @@ pub(super) fn spawn_reader(
                 std::thread::sleep(std::time::Duration::from_millis(PROCESS_POLL_MS));
             }
         }
-        // Closing this process's job also stops descendants after their
-        // parent has exited. Completion never waits for inherited pipe EOF.
-        child.stop();
+        // A finished turn hands its process tree to the background so
+        // long-running commands (servers, builds) keep running and can be
+        // checked by a later turn. A stopped, timed-out or still-settling
+        // turn keeps whole-tree cleanup. Completion never waits for
+        // inherited pipe EOF.
+        if exit.is_some() {
+            child.release();
+            output.drain_in_background();
+        } else {
+            child.stop();
+        }
         if let Some(client) = control.as_ref() {
             client
                 .broker()
