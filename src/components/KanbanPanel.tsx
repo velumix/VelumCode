@@ -8,7 +8,6 @@ import {
   taskBlockers,
   localDate,
   isOverdue,
-  needsAttention,
   formatDue,
 } from "../kanban";
 import Icon from "./Icon";
@@ -16,6 +15,7 @@ import "./KanbanPanel.css";
 import { assignmentFor, type BotProfile } from "../bots";
 import BotAvatar from "./BotAvatar";
 import ScheduleFields from "./ScheduleFields";
+import { boardCounts, EMPTY_BOARD_COUNTS, filterCards } from "./kanbanView";
 
 export default function KanbanPanel({
   workspace,
@@ -195,18 +195,9 @@ export default function KanbanPanel({
       .split(/[\\/]/)
       .pop() || "Workspace";
   const filtered = !!search.trim() || !!priorityFilter;
-  const visible =
-    board?.cards.filter((c) => {
-      const botName =
-        bots.find((b) => b.id === c.assignment?.bot_id)?.name || "";
-      return (
-        `${c.title} ${c.description} ${botName}`
-          .toLowerCase()
-          .includes(search.toLowerCase()) &&
-        (!priorityFilter || c.priority === priorityFilter) &&
-        (view !== "attention" || needsAttention(c, board.cards, today))
-      );
-    }) || [];
+  const visible = board
+    ? filterCards(board.cards, bots, { search, priority: priorityFilter, attentionOnly: view === "attention" }, today)
+    : [];
   const quickAdd = (column: Column) => {
     const title = (quick[column] || "").trim();
     if (!title || !board || readOnly) return;
@@ -225,17 +216,11 @@ export default function KanbanPanel({
       () => setQuick((q) => ({ ...q, [column]: "" })),
     );
   };
-  const attentionCount =
-    board?.cards.filter((c) => needsAttention(c, board.cards, today)).length ||
-    0;
-  const overdueCount =
-    board?.cards.filter((c) => isOverdue(c, today)).length || 0;
-  const blockedCount =
-    board?.cards.filter(
-      (c) => c.column !== "done" && taskBlockers(c, board.cards).length > 0,
-    ).length || 0;
-  const reviewCount =
-    board?.cards.filter((c) => c.column === "review").length || 0;
+  const counts = board ? boardCounts(board.cards, today) : EMPTY_BOARD_COUNTS;
+  const attentionCount = counts.attention;
+  const overdueCount = counts.overdue;
+  const blockedCount = counts.blocked;
+  const reviewCount = counts.review;
   const planning = (card: Card) => {
     const blocked = taskBlockers(card, board?.cards || []);
     return (

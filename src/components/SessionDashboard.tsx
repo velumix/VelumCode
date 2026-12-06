@@ -18,6 +18,7 @@ import GitHubHub from "./GitHubHub";
 import { taskBlockers, isOverdue, type Board, type Card, type Column } from "../kanban";
 import "./SessionDashboard.css";
 import "./GitPanel.css";
+import { filterTools, summarizeTools } from "./dashboardStats";
 
 export interface TodoItem {
   text: string;
@@ -291,41 +292,12 @@ export default function SessionDashboard({
       }));
   }, [blocks]);
 
-  const toolStats = useMemo(() => {
-    let cmdCount = 0;
-    let fileCount = 0;
-    let searchCount = 0;
-    let gitCount = 0;
-    let errorCount = 0;
-    for (const t of toolActions) {
-      const cat = toolCategory(t.name);
-      if (cat === "shell") cmdCount++;
-      else if (cat === "git") gitCount++;
-      else if (cat === "file") fileCount++;
-      else if (cat === "search") searchCount++;
-      if (t.status === "failed" || t.status === "blocked" || t.status === "rejected" || !!t.reason) {
-        errorCount++;
-      }
-    }
-    return { cmdCount, fileCount, searchCount, gitCount, errorCount, total: toolActions.length };
-  }, [toolActions]);
-
-  const totalToolDurationMs = useMemo(() => {
-    return toolActions.reduce((acc, t) => acc + (t.durationMs || 0), 0);
-  }, [toolActions]);
-
-  const avgToolDurationMs = useMemo(() => {
-    return toolActions.length > 0 ? Math.round(totalToolDurationMs / toolActions.length) : 0;
-  }, [toolActions, totalToolDurationMs]);
-
-  const slowestTool = useMemo(() => {
-    if (toolActions.length === 0) return null;
-    return toolActions.reduce((max, t) => ((t.durationMs || 0) > (max.durationMs || 0) ? t : max), toolActions[0]);
-  }, [toolActions]);
-
-  const successfulToolsCount = useMemo(() => {
-    return toolActions.filter((t) => t.status === "completed").length;
-  }, [toolActions]);
+  const toolSummary = useMemo(() => summarizeTools(toolActions), [toolActions]);
+  const toolStats = toolSummary.stats;
+  const totalToolDurationMs = toolSummary.totalDurationMs;
+  const avgToolDurationMs = toolSummary.avgDurationMs;
+  const slowestTool = toolSummary.slowest;
+  const successfulToolsCount = toolSummary.successful;
 
   const copyTelemetry = useCallback(async () => {
     const summary = {
@@ -359,29 +331,10 @@ export default function SessionDashboard({
     setTimeout(() => setCopiedTelemetry(false), 1400);
   }, [provider, options.model, options.reasoning, bot?.name, contextUsed, contextCapacity, contextPercent, turnInput, turnCached, turnOutput, turnReasoning, turnSpeed, usage.turn?.elapsed_ms, toolActions.length, successfulToolsCount, totalToolDurationMs, avgToolDurationMs, toolStats]);
 
-  const filteredTools = useMemo(() => {
-    const q = toolSearch.trim().toLowerCase();
-    return toolActions.filter((tool) => {
-      const cat = toolCategory(tool.name);
-      const isError = tool.status === "failed" || tool.status === "blocked" || tool.status === "rejected" || !!tool.reason;
-
-      if (toolCategoryFilter === "shell" && cat !== "shell") return false;
-      if (toolCategoryFilter === "git" && cat !== "git") return false;
-      if (toolCategoryFilter === "file" && cat !== "file") return false;
-      if (toolCategoryFilter === "search" && cat !== "search") return false;
-      if (toolCategoryFilter === "error" && !isError) return false;
-
-      if (q) {
-        const matchName = tool.name.toLowerCase().includes(q) || friendlyTool(tool.name).toLowerCase().includes(q);
-        const matchDetail = tool.detail?.toLowerCase().includes(q);
-        const matchOutput = tool.output?.toLowerCase().includes(q);
-        const matchResult = tool.result?.toLowerCase().includes(q);
-        const matchReason = tool.reason?.toLowerCase().includes(q);
-        return Boolean(matchName || matchDetail || matchOutput || matchResult || matchReason);
-      }
-      return true;
-    });
-  }, [toolActions, toolCategoryFilter, toolSearch]);
+  const filteredTools = useMemo(
+    () => filterTools(toolActions, toolCategoryFilter, toolSearch),
+    [toolActions, toolCategoryFilter, toolSearch],
+  );
 
   const toggleExpanded = useCallback((id: number) => {
     setExpandedToolIds((prev) => {

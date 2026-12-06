@@ -2,7 +2,6 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import type { MemoryRequest, MemoryView } from "../memory";
 import {
   newBot,
-  botPresets,
   duplicateBot,
   when,
   type BotProfile,
@@ -18,9 +17,12 @@ import {
   type ModelCatalog,
 } from "../providers";
 import BotAvatar from "./BotAvatar";
-import { MAX_SKILLS_PER_CHAT, type InstalledSkill } from "../skills";
-import ModelControls from "./ModelControls";
-import ScheduleFields from "./ScheduleFields";
+import BotActivityPage from "./BotActivityPage";
+import BotAutomationSection from "./BotAutomationSection";
+import BotIdentitySection from "./BotIdentitySection";
+import BotInstructionsSection from "./BotInstructionsSection";
+import { runLabel, runMinutes, tokenLabel } from "./botsFormat";
+import type { InstalledSkill } from "../skills";
 import Markdown from "./Markdown";
 import Icon from "./Icon";
 import "./BotsPanel.css";
@@ -55,21 +57,6 @@ type Props = {
   }[];
   onSelectSession?: (id: string) => void;
 };
-function runMinutes(run: { started_at: number; finished_at: number | null }): number {
-  const end = run.finished_at ?? Date.now() / 1000;
-  return Math.max(0, (end - run.started_at) / 60);
-}
-function runLabel(run: { started_at: number; finished_at: number | null; max_minutes: number }): string {
-  const mins = runMinutes(run);
-  const shown = mins < 1 ? "<1m" : `${Math.round(mins)}m`;
-  return `${shown} of ${run.max_minutes}m`;
-}
-function tokenLabel(run: { input_tokens?: number | null; output_tokens?: number | null }): string {
-  const parts: string[] = [];
-  if (run.input_tokens != null) parts.push(`${run.input_tokens.toLocaleString()} in`);
-  if (run.output_tokens != null) parts.push(`${run.output_tokens.toLocaleString()} out`);
-  return parts.join(" · ");
-}
 export default function BotsPanel(props: Props) {
   const { request, automation, readOnly = false } = props;
   const [view, setView] = useState(cleanView);
@@ -394,329 +381,13 @@ export default function BotsPanel(props: Props) {
               }}
             >
               {section === "identity" && (
-                <>
-                  {!editor.revision && !readOnly && (
-                    <details className="bot-presets">
-                      <summary>Start with a preset</summary>
-                      <p className="bot-help">
-                        Use a starting personality and working style. Your
-                        provider and model stay selected. You can edit
-                        everything before saving.
-                      </p>
-                      <div>
-                        {botPresets.map((preset) => (
-                          <button
-                            type="button"
-                            key={preset.id}
-                            disabled={busy}
-                            onClick={() =>
-                              patch({
-                                name: editor.name || preset.name,
-                                role: preset.role,
-                                color: preset.color,
-                                soul: preset.soul,
-                                agent: preset.agent,
-                                automatic: true,
-                              })
-                            }
-                          >
-                            {preset.name}
-                            <small>{preset.role}</small>
-                          </button>
-                        ))}
-                      </div>
-                    </details>
-                  )}
-                  <div className="bot-picture">
-                    <BotAvatar
-                      bot={editor}
-                      size={72}
-                      status={editor.enabled ? "idle" : "disabled"}
-                    />
-                    <div>
-                      <label className="bot-file-button">
-                        Upload picture
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp"
-                          disabled={readOnly || busy}
-                          onChange={async (e) => {
-                            const input = e.currentTarget;
-                            const file = input.files?.[0];
-                            // Android's picker-backed file must stay selected until
-                            // the asynchronous decoder has finished reading it.
-                            if (file) await run(() => upload(file));
-                            input.value = "";
-                          }}
-                        />
-                      </label>
-                      {editor.avatar && (
-                        <button
-                          type="button"
-                          disabled={readOnly || busy}
-                          onClick={() => patch({ avatar: "" })}
-                        >
-                          Use energy orb
-                        </button>
-                      )}
-                    </div>
-                    <label>
-                      Accent
-                      <input
-                        type="color"
-                        aria-label="Bot accent color"
-                        value={editor.color}
-                        disabled={readOnly || busy}
-                        onChange={(e) => patch({ color: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <div className="bot-fields">
-                    <label>
-                      Name
-                      <input
-                        aria-label="Bot name"
-                        autoFocus
-                        required
-                        maxLength={80}
-                        disabled={readOnly || busy}
-                        value={editor.name}
-                        placeholder="Grokbot"
-                        onChange={(e) => patch({ name: e.target.value })}
-                      />
-                    </label>
-                    <label>
-                      Specialty
-                      <input
-                        aria-label="Bot specialty"
-                        maxLength={500}
-                        disabled={readOnly || busy}
-                        value={editor.role}
-                        placeholder="Implementation, code review, research…"
-                        onChange={(e) => patch({ role: e.target.value })}
-                      />
-                    </label>
-                  </div>
-                  <label>
-                    Preferred provider
-                    <select
-                      aria-label="Bot preferred provider"
-                      value={editor.provider}
-                      disabled={readOnly || busy}
-                      onChange={(e) =>
-                        patch({
-                          provider: e.target.value as Provider,
-                          options: { model: "", reasoning: "" },
-                        })
-                      }
-                    >
-                      {Object.entries(providerNames).map(([id, name]) => (
-                        <option key={id} value={id}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <ModelControls
-                    provider={editor.provider}
-                    options={editor.options}
-                    disabled={readOnly || busy}
-                    load={props.loadModels}
-                    onChange={async (options) => patch({ options })}
-                  />
-                  <p className="bot-help">
-                    Used for new conversations and scheduled work. Switching
-                    providers keeps this bot's identity and memory.
-                  </p>
-                  <label className="bot-check">
-                    <input
-                      type="checkbox"
-                      checked={editor.enabled}
-                      disabled={readOnly || busy}
-                      onChange={(e) => patch({ enabled: e.target.checked })}
-                    />
-                    Bot enabled
-                  </label>
-                </>
+                <BotIdentitySection editor={editor} patch={patch} readOnly={readOnly} busy={busy} upload={upload} run={run} loadModels={props.loadModels} />
               )}
               {section === "instructions" && (
-                <>
-                  <label>
-                    soul.md{" "}
-                    <span className="bot-help">
-                      Personality, voice, values, and identity. {"{{name}}"}{" "}
-                      uses the profile name.
-                    </span>
-                    <textarea
-                      aria-label="soul.md"
-                      rows={8}
-                      maxLength={12000}
-                      disabled={readOnly || busy}
-                      value={editor.soul}
-                      onChange={(e) => patch({ soul: e.target.value })}
-                    />
-                  </label>
-                  <label>
-                    agent.md{" "}
-                    <span className="bot-help">
-                      How this bot works, verifies results, and collaborates.
-                    </span>
-                    <textarea
-                      aria-label="agent.md"
-                      rows={8}
-                      maxLength={12000}
-                      disabled={readOnly || busy}
-                      value={editor.agent}
-                      onChange={(e) => patch({ agent: e.target.value })}
-                    />
-                  </label>
-                  {props.skills && (
-                    <div>
-                      <span>
-                        Default skills{" "}
-                        <span className="bot-help">
-                          New chats and scheduled runs start with these on.
-                          They can still be changed per conversation.
-                        </span>
-                      </span>
-                      {!props.skills.filter((s) => s.enabled).length && (
-                        <p className="bot-help">
-                          No enabled skills yet. Add some from Skills in the
-                          sidebar.
-                        </p>
-                      )}
-                      {props.skills
-                        .filter((s) => s.enabled)
-                        .map((s) => {
-                          const on = (editor.skill_ids || []).includes(
-                            s.manifest.id,
-                          );
-                          const atCap =
-                            !on &&
-                            (editor.skill_ids || []).length >=
-                              MAX_SKILLS_PER_CHAT;
-                          return (
-                            <label className="bot-check" key={s.manifest.id}>
-                              <input
-                                type="checkbox"
-                                checked={on}
-                                disabled={readOnly || busy || atCap}
-                                onChange={(e) =>
-                                  patch({
-                                    skill_ids: e.target.checked
-                                      ? [
-                                          ...(editor.skill_ids || []).filter(
-                                            (id) => id !== s.manifest.id,
-                                          ),
-                                          s.manifest.id,
-                                        ]
-                                      : (editor.skill_ids || []).filter(
-                                          (id) => id !== s.manifest.id,
-                                        ),
-                                  })
-                                }
-                              />
-                              {s.manifest.name}
-                            </label>
-                          );
-                        })}
-                    </div>
-                  )}
-                  {props.openFolder && (
-                    <button
-                      type="button"
-                      disabled={!editor.revision || busy}
-                      onClick={() =>
-                        void run(() => props.openFolder!(editor.id))
-                      }
-                    >
-                      Open bot folder
-                    </button>
-                  )}
-                  <label className="bot-check">
-                    <input
-                      type="checkbox"
-                      checked={editor.shared_memory}
-                      disabled={readOnly || busy}
-                      onChange={(e) =>
-                        patch({ shared_memory: e.target.checked })
-                      }
-                    />
-                    Also recall shared and project memory
-                  </label>
-                  <label>
-                    Combined memory budget
-                    <select
-                      aria-label="Bot memory budget"
-                      value={editor.memory_budget}
-                      disabled={readOnly || busy}
-                      onChange={(e) =>
-                        patch({ memory_budget: Number(e.target.value) })
-                      }
-                    >
-                      <option value={1000}>1 KB · minimal</option>
-                      <option value={3000}>3 KB · balanced</option>
-                      <option value={8000}>8 KB · more context</option>
-                    </select>
-                  </label>
-                  <p className="bot-help">
-                    Only relevant excerpts are recalled. Private notes belong to
-                    this bot and are kept across provider changes. Memory
-                    settings control whether new notes need review.
-                  </p>
-                </>
+                <BotInstructionsSection editor={editor} patch={patch} readOnly={readOnly} busy={busy} skills={props.skills} openFolder={props.openFolder} run={run} />
               )}
               {section === "automation" && (
-                <>
-                  <h3>When a task is assigned</h3>
-                  <ScheduleFields
-                    cron={editor.default_cron}
-                    timezone={editor.timezone}
-                    automatic={editor.automatic}
-                    disabled={readOnly || busy}
-                    preview={preview}
-                    onChange={(v) =>
-                      patch({
-                        default_cron: v.cron,
-                        timezone: v.timezone,
-                        automatic: v.automatic,
-                      })
-                    }
-                  />
-                  <div className="bot-fields">
-                    <label>
-                      Run time limit (minutes)
-                      <input
-                        type="number"
-                        aria-label="Bot run time limit"
-                        min={1}
-                        max={120}
-                        disabled={readOnly || busy}
-                        value={editor.max_minutes}
-                        onChange={(e) =>
-                          patch({ max_minutes: Number(e.target.value) })
-                        }
-                      />
-                    </label>
-                  </div>
-                  <label className="bot-check">
-                    <input
-                      type="checkbox"
-                      disabled={readOnly || busy}
-                      checked={editor.allow_handoffs}
-                      onChange={(e) =>
-                        patch({ allow_handoffs: e.target.checked })
-                      }
-                    />
-                    Allow handoffs to teammates
-                  </label>
-                  <p className="bot-help">
-                    One scheduled run at a time. Handoffs carry a summary into
-                    the next bot's own provider session, with a maximum of four
-                    steps. Three failed runs pause a job. Each task has a daily
-                    limit of 24 automatic runs.
-                  </p>
-                </>
+                <BotAutomationSection editor={editor} patch={patch} readOnly={readOnly} busy={busy} preview={preview} />
               )}
               <footer className="bot-editor-footer">
                 <button type="button" disabled={busy} onClick={close}>
@@ -1494,100 +1165,13 @@ export default function BotsPanel(props: Props) {
                 </>
               )}
               {page === "activity" && (
-                <>
-                  {result ? (
-                    <article className="bot-run-detail">
-                      <button onClick={() => setSelectedRun("")}>
-                        Back to activity
-                      </button>
-                      <h3>{result.task}</h3>
-                      <p>
-                        {result.workspace?.replace(/^\\\\\?\\/, "")}
-                        <br />
-                        {result.bot_name} · {providerNames[result.provider]} ·{" "}
-                        {result.status} · {when(result.started_at)} · <strong>{runLabel(result)}</strong>
-                        {tokenLabel(result) && ` · ${tokenLabel(result)}`}
-                      </p>
-                      {result.detail && (
-                        <p
-                          className={
-                            result.status === "completed" || result.detail.startsWith('Waiting for your response.')
-                              ? "bot-help"
-                              : "bot-error"
-                          }
-                        >
-                          {result.detail}
-                        </p>
-                      )}
-                      <Markdown
-                        text={result.output || "No response text was recorded."}
-                      />
-                      {result.status === 'running' && props.renderInteractions?.(result.session_id)}
-                    </article>
-                  ) : jobs ? (
-                    <>
-                      {[...jobs.runs].reverse().map((run) => (
-                        <button
-                          className="bot-run-row"
-                          key={run.id}
-                          onClick={() => setSelectedRun(run.id)}
-                        >
-                          <BotAvatar
-                            bot={
-                              view.profiles.find(
-                                (p) => p.id === run.bot_id,
-                              ) || {
-                                name: run.bot_name,
-                                avatar: "",
-                                color: "#79a9ff",
-                              }
-                            }
-                            status={
-                              run.status === "running"
-                                ? "working"
-                                : run.status === "failed" ||
-                                    run.status === "cancelled"
-                                  ? "error"
-                                  : "idle"
-                            }
-                          />
-                          <span>
-                            <strong>{run.task}</strong>
-                            <small>
-                              {run.bot_name} · {providerNames[run.provider]} ·{" "}
-                              {when(run.started_at)} · {runLabel(run)}
-                              {tokenLabel(run) && ` · ${tokenLabel(run)}`}
-                            </small>
-                            {run.max_minutes > 0 && (
-                              <span
-                                className={`bot-run-budget${
-                                  runMinutes(run) >= run.max_minutes ? " critical" : runMinutes(run) >= run.max_minutes * 0.75 ? " warning" : ""
-                                }`}
-                                aria-hidden="true"
-                              >
-                                <span style={{ width: `${Math.min(100, (runMinutes(run) / run.max_minutes) * 100)}%` }} />
-                              </span>
-                            )}
-                          </span>
-                          <span className={`bot-run-status ${run.status}`}>
-                            {run.detail.startsWith('Waiting for your response.') ? 'awaiting response' : run.status}
-                          </span>
-                        </button>
-                      ))}
-                      {!jobs.runs.length && (
-                        <div className="bot-empty">
-                          <h3>A clear record of the work.</h3>
-                          <p>
-                            Scheduled runs and handoffs appear here with their
-                            results. The most recent 100 runs are kept.
-                          </p>
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <p role="status">Loading activity…</p>
-                  )}
-                </>
+                <BotActivityPage
+                  jobs={jobs}
+                  profiles={view.profiles}
+                  result={result}
+                  onSelectRun={setSelectedRun}
+                  renderInteractions={props.renderInteractions}
+                />
               )}
             </div>
           </>

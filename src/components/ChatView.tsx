@@ -1,30 +1,32 @@
-import { Fragment, lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import Markdown from "./Markdown";
 import { providerNames, type Provider, type RunOptions } from "../providers";
-import { copyText } from "./clip";
 import Icon, { VelumMark } from "./Icon";
 import type { PluginChatHandle } from "../plugins";
-import { readDraft, saveDraft } from "../desktopHistory";
+import { saveDraft } from "../desktopHistory";
 import { usePreferences } from "../preferences";
 import { botPresets, type BotIdentity, type BotProfile, type BotView } from '../bots';
 import BotAvatar, { type OrbStatus } from './BotAvatar';
 import UsageStrip from './UsageStrip';
 import MessageQueue from './MessageQueue';
-import AgentActivity, { type ActivityCategoryBadge, type ActivityFileChip } from './AgentActivity';
 import CorrectionComposer from './CorrectionComposer';
 import RequestRecovery from './RequestRecovery';
 import InteractionPanel, { PermissionRecord } from './InteractionPanel';
 import { emptyInteractions, mergeInteractionResponse, type InteractionSnapshot } from '../interactions';
-import { correctionPrompt, extractToolSnippet, filterSlashCommands, fmtToolDuration, friendlyTool, groupActivity, lastMatch, latestRecovery, lessonTitle, projectName, recoverableRequest, statusTone, toolCategory, type SlashCommand } from '../conversationUX';
+import { correctionPrompt, filterSlashCommands, fmtToolDuration, groupActivity, lastMatch, latestRecovery, lessonTitle, projectName, recoverableRequest, statusTone, type SlashCommand } from '../conversationUX';
 import type { MemoryView } from '../memory';
 import { emptyQueue, type MessageQueue as Queue } from '../messageQueue';
 import ProviderWait from './ProviderWait';
-import { progressMessage, type ProviderProgress } from '../providerProgress';
-import { mergeUsage, parseRateLimits, type RateLimits, type UsageSnapshot } from '../usage';
-import { DiffLines, getDiffStats } from './diffViewer';
-import { ClientMeasurement, type HostMeasurement } from '../turnMeasurement';
+import type { ProviderProgress } from '../providerProgress';
+import type { RateLimits, UsageSnapshot } from '../usage';
+import ActivityGroup from './ActivityGroup';
+import CopyButton from './CopyButton';
+import ToolBlock from './ToolBlock';
+import ReasoningBlock from './ReasoningBlock';
+import ChatWelcome from './ChatWelcome';
+import { ClientMeasurement } from '../turnMeasurement';
 import { attachment, chatSnapshot, type AccessCheck, type Diagnostics } from '../context';
 const SessionDashboard = lazy(() => import('./SessionDashboard'));
 import { parseStatus } from './gitStatus';
@@ -33,16 +35,14 @@ import ToolPicker from './ToolPicker';
 import SwarmPicker from './SwarmPicker';
 import type { InstalledSkill } from '../skills';
 const ContextPanel = lazy(() => import('./ContextPanel'));
-import { asString, boundedOutput, capped, editDiff, formatBytes, isPlainAllow, normalizeWorkspaceFile, parseAttachedImage, preview } from "./chatText";
-import { GROUPED_KINDS, MUTATING_FILE_TOOLS, SWARM_TOOL_NAMES, extractSwarmCards, extractToolFilePath, getBotStarters, turnTouchedFiles, type Block, type ChatAttachmentPreview, type ParsedSwarmCard } from "./chatBlocks";
+import { formatBytes, normalizeWorkspaceFile, parseAttachedImage } from "./chatText";
+import { GROUPED_KINDS, turnTouchedFiles, type Block, type ChatAttachmentPreview } from "./chatBlocks";
 import { SendIcon, StopIcon, YoloIcon } from "./ChatIcons";
+import { useChatMode } from "./useChatMode";
+import { useSwarmSettings } from "./useSwarmSettings";
+import { useAgentSession, type AgentStatus, type TodoEntry } from "./useAgentSession";
 
-export type AgentStatus = (
-  | { kind: "starting" }
-  | { kind: "idle" }
-  | { kind: "running"; detail?: string }
-  | { kind: "done" }
-  | { kind: "error"; message: string }) & { queued?: number; queuePaused?: boolean };
+export type { AgentStatus } from "./useAgentSession";
 
 export type { ChatAttachmentPreview } from "./chatBlocks";
 
@@ -51,28 +51,6 @@ export interface PendingAttachment {
   dataUrl: string;
   size: number;
   type: string;
-}
-
-interface TodoEntry {
-  text: string;
-  status: string;
-}
-
-interface AgentEventEnvelope {
-  id: string;
-  seq?: number;
-  event: { kind: string; [key: string]: unknown };
-}
-
-interface NewInfo {
-  live?: { revision: number; running: boolean; yolo: boolean; terminal: boolean; skill_ids?: string[]; queue: Queue } | null;
-  id: string;
-  session_id: string;
-  skill_ids?: string[];
-  workspace: string;
-  workspace_notice?: string | null;
-  restored?: AgentEventEnvelope["event"][];
-  truncated?: boolean;
 }
 
 interface ChatViewProps {
@@ -106,171 +84,6 @@ interface ChatViewProps {
 
 
 
-
-function CopyButton({
-  text,
-  variant = "msg",
-}: {
-  text: string;
-  variant?: "msg" | "tool";
-}) {
-  const [copied, setCopied] = useState(false);
-  const isTool = variant === "tool";
-  return (
-    <button
-      type="button"
-      className={`${isTool ? "tool-output-copy" : "msg-copy"}${copied ? " copied" : ""}`}
-      aria-label={copied ? (isTool ? "Tool output copied" : "Message copied") : (isTool ? "Copy tool output" : "Copy message")}
-      title={copied ? "Copied" : (isTool ? "Copy output" : "Copy message")}
-      onClick={(e) => {
-        if (isTool) e.stopPropagation();
-        void copyText(text).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1200);
-        });
-      }}
-    >
-      <Icon name={copied ? "check" : "copy"} size={isTool ? 12 : 15} />
-      {isTool ? (
-        <span>{copied ? "Copied" : "Copy"}</span>
-      ) : (
-        copied && <span className="copy-feedback" role="status">Copied</span>
-      )}
-    </button>
-  );
-}
-
-
-const ReasoningBlock = memo(function ReasoningBlock({ block }: { block: Extract<Block, { kind: "reasoning" }> }) {
-  const [expanded, setExpanded] = useState(false);
-  const text = block.text.trim();
-  const seconds = block.durationMs == null ? null : Math.round(block.durationMs / 1000);
-  const label = block.open ? "Thinking…" : seconds != null && seconds >= 2 ? `Thought for ${seconds}s` : "Thought briefly";
-  const latest = block.open && !expanded ? text.split("\n").filter(Boolean).pop() ?? "" : "";
-  return (
-    <div className={`reasoning-block${block.open ? " live" : ""}`}>
-      <button
-        type="button"
-        className="reasoning-head"
-        onClick={() => { if (text) setExpanded((value) => !value); }}
-        aria-expanded={text ? expanded : undefined}
-        disabled={!text}
-      >
-        <Icon name="sparkles" size={13} />
-        <span className="reasoning-label">{label}</span>
-        {latest && <span className="reasoning-preview">{latest}</span>}
-        {text && <span className="tool-caret" aria-hidden="true">{expanded ? "▾" : "▸"}</span>}
-      </button>
-      {expanded && text && <div className="reasoning-body"><Markdown text={text} /></div>}
-    </div>
-  );
-});
-
-
-function SwarmResultView({ cards }: { cards: ParsedSwarmCard[] }) {
-  if (!cards.length) return null;
-  return (
-    <div className="swarm-worker-cards">
-      {cards.map((card, idx) => {
-        const bad = /fail|err|timeout|block/i.test(card.status);
-        const busy = /run|work|pend/i.test(card.status);
-        return (
-          <div key={`${card.name}-${idx}`} className={`swarm-worker-card${bad ? " bad" : busy ? " busy" : " ok"}`}>
-            <div className="swarm-worker-head">
-              <span className={`tool-dot ${bad ? "bad" : busy ? "busy" : "ok"}`} aria-hidden="true" />
-              <strong>{card.name}</strong>
-              <span className="swarm-worker-prov">{card.provider}{card.model ? ` · ${card.model}` : ""}</span>
-              {card.elapsedSec != null && <span className="swarm-worker-time">{card.elapsedSec.toFixed(1)}s</span>}
-            </div>
-            {card.summary && <p className="swarm-worker-summary">{card.summary}</p>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-const ToolBlock = memo(function ToolBlock({ block, onInspectFile }: { block: Extract<Block, { kind: "tool" }>; onInspectFile?: (path: string) => void }) {
-  const { settings } = usePreferences();
-  const [override, setOverride] = useState<boolean | null>(null);
-  const open = override ?? settings.toolOutput === "expanded";
-  const tone = statusTone(block.status);
-  const category = toolCategory(block.name);
-  const body = [block.output, block.result].filter((s) => s && s.length > 0).join("\n");
-  const { head, rest } = preview(body || (block.status === "running" ? "…" : ""));
-  const detail = block.detail || extractToolSnippet(block.name, block.output, block.result);
-  const filePath = useMemo(() => extractToolFilePath(block), [block]);
-  const diff = useMemo(() => (block.input ? editDiff(block.name, block.input) : null), [block.name, block.input]);
-  const diffStats = useMemo(() => (diff ? getDiffStats(diff) : null), [diff]);
-  const swarmCards = useMemo(() => extractSwarmCards(block.name, body), [block.name, body]);
-  const showDiff = Boolean(diff && (open || settings.toolOutput !== "collapsed"));
-  const showBody = Boolean(body && (open || (!diff && !swarmCards.length && settings.toolOutput !== "collapsed") || tone === "bad"));
-  return (
-    <div className={`tool-card ${tone} cat-${category}`}>
-      <div className="tool-head-row">
-        <button type="button" className="tool-head" onClick={() => setOverride(!open)} aria-expanded={open}>
-          <span className={`tool-dot ${tone}`} aria-hidden="true" />
-          <span className="tool-name" title={block.name}>
-            {friendlyTool(block.name)}
-          </span>
-          {block.parent && <span className="tool-subagent" title="Run by a subagent">subagent</span>}
-          {detail && (
-            <code className="tool-target-pill" title={detail}>
-              {detail}
-            </code>
-          )}
-          {diffStats && (diffStats.additions > 0 || diffStats.deletions > 0) && (
-            <span className="tool-diff-stats" title={`+${diffStats.additions} additions, -${diffStats.deletions} deletions`}>
-              {diffStats.additions > 0 && <em className="add">+{diffStats.additions}</em>}
-              {diffStats.deletions > 0 && <em className="del">-{diffStats.deletions}</em>}
-            </span>
-          )}
-          {block.durationMs != null && (
-            <span className="tool-duration" title={`Execution duration: ${fmtToolDuration(block.durationMs)}`}>
-              {fmtToolDuration(block.durationMs)}
-            </span>
-          )}
-          <span className="tool-status">{block.status}</span>
-          <span className="tool-caret" aria-hidden="true">
-            {open ? "▾" : "▸"}
-          </span>
-        </button>
-        {filePath && onInspectFile && (
-          <button
-            type="button"
-            className="tool-open-diff-btn"
-            title={`Inspect ${filePath} in Split Studio`}
-            onClick={(e) => {
-              e.stopPropagation();
-              onInspectFile(filePath);
-            }}
-          >
-            <Icon name="diff" size={11} />
-            <span>Diff</span>
-          </button>
-        )}
-      </div>
-      {block.policy && !isPlainAllow(block.policy) && <div className="tool-policy">policy: {block.policy}</div>}
-      {block.reason && <div className="tool-reason">{block.reason}</div>}
-      {swarmCards.length > 0 && <SwarmResultView cards={swarmCards} />}
-      {showDiff && diff && <div className="tool-diff"><DiffLines text={diff} /></div>}
-      {showBody ? (
-        <div className="tool-output-wrap">
-          {open ? (
-            <pre className="tool-output full">{capped(body)}</pre>
-          ) : (
-            <pre className="tool-output">
-              {capped(head)}
-              {rest > 0 && <span className="tool-more">{`\n…${rest} more lines`}</span>}
-            </pre>
-          )}
-          <CopyButton text={body} variant="tool" />
-        </div>
-      ) : null}
-    </div>
-  );
-});
 
 export default function ChatView({ provider, options, initialWorkspace, sessionId, active, sessionKey, onStatus, onWorkspace, onTitle, onRemember, onPluginHandle, botId, taskId, skills, skillIds, onSkillsChange, onManageSkills, terminalOwnsConversation: terminalFromParent = false, onContinueInTerminal, onCloseContinuedTerminal }: ChatViewProps) {
   const [attachedTerminal, setAttachedTerminal] = useState(false);
@@ -328,33 +141,13 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
   const [draftError, setDraftError] = useState(false);
   const [correction, setCorrection] = useState<{id:number;answer:string}|null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
-  const [chatMode, setChatMode] = useState<"stream" | "split" | "dashboard">(() => {
-    try {
-      const saved = localStorage.getItem("velum:chat-mode");
-      if (saved === "stream" || saved === "split" || saved === "dashboard") return saved;
-    } catch {}
-    return "stream";
-  });
+  const { chatMode, setChatMode, dashboardTabReq, requestDashboardTab, openDashboardTab } = useChatMode();
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
   const [gitChangedCount, setGitChangedCount] = useState(0);
-  const [dashboardTabReq, setDashboardTabReq] = useState<{ tab: "diff" | "tasks" | "activity" | "telemetry" | "github"; seq: number } | null>(null);
   const [pendingAttachment, setPendingAttachment] = useState<PendingAttachment | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [viewingImage, setViewingImage] = useState<string | null>(null);
-  const [swarmEnabled, setSwarmEnabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("velum:swarm-enabled") === "1";
-    } catch {
-      return false;
-    }
-  });
-  const [swarmTargets, setSwarmTargets] = useState<string[]>(() => {
-    try {
-      const raw = JSON.parse(localStorage.getItem("velum:swarm-targets") || "null");
-      if (Array.isArray(raw) && raw.every((x) => typeof x === "string")) return raw;
-    } catch {}
-    return ["bonsai-fast", "codex", "claude"];
-  });
+  const { swarmEnabled, swarmTargets, setSwarmEnabled, setSwarmTargets } = useSwarmSettings();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -452,25 +245,15 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
 
     const onToggleDashboard = () => {
       if (!activeRef.current) return;
-      setChatMode((prev) => {
-        const next = prev === "stream" ? "split" : "stream";
-        try { localStorage.setItem("velum:chat-mode", next); } catch {}
-        return next;
-      });
+      setChatMode((prev) => (prev === "stream" ? "split" : "stream"));
     };
 
     const onOpenDashboardTab = (e: Event) => {
       if (!activeRef.current) return;
       const detail = (e as CustomEvent<{ tab: "diff" | "tasks" | "activity" | "telemetry" | "github" }>).detail;
       if (!detail?.tab) return;
-      setChatMode((prev) => {
-        if (prev === "stream") {
-          try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-          return "split";
-        }
-        return prev;
-      });
-      setDashboardTabReq(r => ({ tab: detail.tab, seq: (r?.seq ?? 0) + 1 }));
+      setChatMode((prev) => (prev === "stream" ? "split" : prev));
+      requestDashboardTab(detail.tab);
     };
 
     const onInspectFile = (e: Event) => {
@@ -479,14 +262,8 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
       if (!rawPath) return;
       const normalized = normalizeWorkspaceFile(rawPath, effectiveRef.current);
       setSelectedDiffFile(normalized);
-      setChatMode((prev) => {
-        if (prev === "stream") {
-          try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-          return "split";
-        }
-        return prev;
-      });
-      setDashboardTabReq(r => ({ tab: "diff", seq: (r?.seq ?? 0) + 1 }));
+      setChatMode((prev) => (prev === "stream" ? "split" : prev));
+      requestDashboardTab("diff");
     };
 
     window.addEventListener("velum:insert-draft", onInsertDraft);
@@ -499,20 +276,22 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
       window.removeEventListener("velum:open-dashboard-tab", onOpenDashboardTab);
       window.removeEventListener("velum:inspect-file", onInspectFile);
     };
-  }, []);
+  }, [requestDashboardTab, setChatMode]);
 
   const inspectFile = useCallback((rawPath: string) => {
     const normalized = normalizeWorkspaceFile(rawPath, effectiveRef.current);
     setSelectedDiffFile(normalized);
-    setChatMode((prev) => {
-      if (prev === "stream") {
-        try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-        return "split";
-      }
-      return prev;
-    });
-    setDashboardTabReq(r => ({ tab: "diff", seq: (r?.seq ?? 0) + 1 }));
-  }, []);
+    setChatMode((prev) => (prev === "stream" ? "split" : prev));
+    requestDashboardTab("diff");
+  }, [requestDashboardTab, setChatMode]);
+
+  const openActivityDashboard = useCallback(() => {
+    openDashboardTab("activity");
+  }, [openDashboardTab]);
+
+  const openDiffDashboard = useCallback(() => {
+    openDashboardTab("diff");
+  }, [openDashboardTab]);
 
   const workspaceEditorId = useId();
   const identityRef = useRef({ workspace, sessionKey });
@@ -544,6 +323,14 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
   const titleAssignedRef = useRef(false);
   const blocksRef = useRef(blocks); blocksRef.current = blocks;
   const inputRef = useRef(input); inputRef.current = input;
+  const insertDraft = useCallback((text: string) => {
+    const next = inputRef.current ? `${inputRef.current}\n\n${text}` : text;
+    if (next.length > 64000) return;
+    inputRef.current = next;
+    setInput(next);
+    setHistIdx(null);
+    composerRef.current?.focus();
+  }, []);
   useEffect(() => {
     onPluginHandle(sessionId, {
       messages: () =>
@@ -699,425 +486,32 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
     if (runningRef.current) setStatus({kind:'running', detail:interactions.active && interactions.requests.some(request => ['pending','submitting'].includes(request.status)) ? 'Waiting for your response…' : 'Working…'});
   }, [interactions, setStatus]);
 
-  // Mount: subscribe, then register the agent session. Unmount: stop the
-  // turn (via destroy) and drop the subscription.
-  useEffect(() => {
-    let disposed = false;
-    const draftRevision = workspaceDraftRevision.current;
-    setInitializing(true);
-    let unlisten: (() => void) | undefined;
-    // Fresh sessions get a new identity. On reload agent_new can return the
-    // existing live owner, whose numbered events are reconciled below.
-    let nativeId = `${sessionId}-agent-${crypto.randomUUID()}`;
-    let hydrating = true;
-    const buffered: AgentEventEnvelope[] = [];
-    const explicitRestart = identityRef.current.sessionKey !== sessionKey;
-    const restarting = identityRef.current.workspace !== workspace || explicitRestart;
-    identityRef.current = { workspace, sessionKey };
-    let replaying = false;
-    nativeIdRef.current = null;
-    idRef.current = 0;
-    setBlocks([]);
-    setCorrection(null);
-    setTodos([]);
-    // Choosing a usable project is a recovery step; keep the unsent prompt.
-    setInput(explicitRestart ? "" : readDraft(sessionId));
-    setRunning(false);
-    queueRef.current = emptyQueue();
-    setQueue(queueRef.current);
-    runningRef.current = false;
-    assistantSeenRef.current = false;
-    turnPromptRef.current = '';
-    optimisticPromptRef.current = null;
-    historyRef.current = [];
-    setHistIdx(null);
-    stickRef.current = true;
-    setShowLatest(false);
-    setMemoryUsage(null);
-    setUsage({});
-    setLimits(null);
-    clientMeasurementRef.current.reset();
-    titleAssignedRef.current = false;
-    setActivity("");
-    setProviderProgress(null);
-    setReady(false);
-    setStatus({ kind: "starting" });
-
-    // A thinking block ends when the answer, a tool, or the turn's end arrives.
-    const closeReasoning = (blocks: Block[]): Block[] =>
-      blocks.some((b) => b.kind === "reasoning" && b.open)
-        ? blocks.map((b) => (b.kind === "reasoning" && b.open ? { ...b, open: false, durationMs: Math.max(0, Date.now() - b.startedAt) } : b))
-        : blocks;
-
-    // Candidate B: streaming is coalesced per animation frame (~16ms) and
-    // the open block renders as plain text (see below), so no markdown
-    // re-parse happens until the block closes. Any non-delta event flushes
-    // the buffer first, so ordering is preserved.
-    const streamBuf = { assistant: "", reasoning: new Map<string, string>(), timer: 0 };
-    const flushStream = () => {
-      if (streamBuf.timer) {
-        window.cancelAnimationFrame(streamBuf.timer);
-        streamBuf.timer = 0;
-      }
-      const assistant = streamBuf.assistant;
-      const reasoning = [...streamBuf.reasoning.entries()];
-      streamBuf.assistant = "";
-      streamBuf.reasoning.clear();
-      if (!assistant && reasoning.length === 0) return;
-      setBlocks((current) => {
-        let next = current;
-        for (const [rid, text] of reasoning) {
-          const index = next.findIndex((b) => b.kind === "reasoning" && b.rid === rid);
-          if (index < 0) {
-            next = [...next, { id: ++idRef.current, kind: "reasoning" as const, rid, text, open: true as const, startedAt: Date.now() }];
-          } else {
-            const block = next[index];
-            if (block.kind !== "reasoning") continue;
-            const copy = next.slice();
-            copy[index] = { ...block, text: block.text + text };
-            next = copy;
-          }
-        }
-        if (assistant) {
-          const prev = closeReasoning(next);
-          const last = prev[prev.length - 1];
-          if (last && last.kind === "assistant" && last.open) {
-            next = [...prev.slice(0, -1), { ...last, text: last.text + assistant }];
-          } else {
-            next = [...prev, { id: ++idRef.current, kind: "assistant" as const, text: assistant, open: true as const }];
-          }
-        }
-        return next;
-      });
-    };
-    const scheduleStreamFlush = () => {
-      if (!streamBuf.timer) streamBuf.timer = window.requestAnimationFrame(flushStream);
-    };
-
-    const applyEvent = (envelope: AgentEventEnvelope) => {
-      if (disposed || envelope.id !== nativeId) return;
-      const e = envelope.event;
-      if (e.kind !== "assistant_delta" && e.kind !== "reasoning") flushStream();
-      switch (e.kind) {
-        case "reasoning": {
-          const rid = asString(e.id) ?? "reasoning";
-          const text = asString(e.text) ?? "";
-          if (!text) break;
-          if (runningRef.current) {
-            setProviderProgress(null);
-            setActivity("Thinking…");
-            setStatus({ kind: "running", detail: "Thinking…" });
-          }
-          streamBuf.reasoning.set(rid, (streamBuf.reasoning.get(rid) ?? "") + text);
-          scheduleStreamFlush();
-          break;
-        }
-        case "tool_input": {
-          const taskId = asString(e.task_id);
-          if (!taskId) break;
-          const input = e.input && typeof e.input === "object" && !Array.isArray(e.input) ? (e.input as Record<string, unknown>) : undefined;
-          const detail = asString(e.detail);
-          const parent = asString(e.parent);
-          setBlocks((prev) =>
-            prev.map((b) => (b.kind === "tool" && b.taskId === taskId ? { ...b, input, detail: detail ?? b.detail, parent: parent ?? b.parent } : b)),
-          );
-          break;
-        }
-        case "rate_limit": {
-          const next = parseRateLimits(e);
-          if (next) {
-            setLimits(next);
-            try { localStorage.setItem(`velum-limits-${provider}`, JSON.stringify(next)); } catch { /* Preferences are optional. */ }
-          }
-          break;
-        }
-        case 'queue_state': {
-          const next = e.queue as unknown as Queue;
-          queueRef.current = next; setQueue(next);
-          if (typeof e.running === 'boolean') {
-            runningRef.current = e.running; setRunning(e.running);
-          }
-          const previous = lastStatusRef.current;
-          setStatus(e.running ? { kind: 'running', detail: previous.kind === 'running' ? previous.detail : undefined }
-            : previous.kind === 'error' || previous.kind === 'done' ? previous : { kind: 'idle' });
-          break;
-        }
-        case "turn_metrics": clientMeasurementRef.current.observe(e.measurement as unknown as HostMeasurement); break;
-        case "usage": setUsage(previous => mergeUsage(previous, e)); break;
-        case "usage_reset": clientMeasurementRef.current.reset(); setUsage({}); setMemoryUsage(null); setProviderProgress(null); break;
-        case "memory_context": setMemoryUsage({titles:Array.isArray(e.titles)?e.titles as string[]:[],reasons:Array.isArray(e.reasons)?e.reasons as string[]:[],bytes:typeof e.bytes==="number"?e.bytes:0}); break;
-        case "context_pack": setPackUsage({hash:typeof e.hash==="string"?e.hash:"",bytes:typeof e.bytes==="number"?e.bytes:0,files:typeof e.files==="number"?e.files:0,cached:e.cached===true}); break;
-        case "turn_start": {
-          clientMeasurementRef.current.start(replaying);
-          turnStartRef.current = performance.now();
-          setTurnEpoch(previous => previous + 1);
-          setProviderProgress(null);
-          setUsage(previous => ({ ...previous, turn: null }));
-          setMemoryUsage(null);
-          const prompt = asString(e.prompt) ?? "";
-          turnPromptRef.current = prompt;
-          if (!e.remote && !e.queued && !replaying && optimisticPromptRef.current?.prompt === prompt) {
-            optimisticPromptRef.current = null;
-            break;
-          }
-          assistantSeenRef.current = false;
-          runningRef.current = true;
-          turnStartRef.current = performance.now();
-          setTurnEpoch(previous => previous + 1);
-          setRunning(true);
-          const detail = e.queued ? 'Starting queued message' : e.remote ? 'Sent from your phone' : 'Starting response';
-          setActivity(detail);
-          setStatus({ kind: "running", detail });
-          if (!titleAssignedRef.current) {
-            titleAssignedRef.current = true;
-            onTitle(sessionId, prompt.replace(/\s+/g, " ").slice(0, 48));
-          }
-          historyRef.current = [...historyRef.current.slice(-49), prompt];
-          setBlocks((prev) => [...prev, { id: ++idRef.current, kind: "user", text: prompt }]);
-          break;
-        }
-        case "user_message":
-          // Local echo already shows the sent prompt; the stream copy would duplicate it.
-          break;
-        case "assistant_delta": {
-          const text = asString(e.text) ?? "";
-          if (!text) break;
-          if (runningRef.current) {
-            setProviderProgress(null);
-            setActivity('Responding…');
-            setStatus({ kind: 'running', detail: 'Responding…' });
-          }
-          assistantSeenRef.current = true;
-          streamBuf.assistant += text;
-          scheduleStreamFlush();
-          break;
-        }
-        case "turn_end": {
-          if (!replaying) clientMeasurementRef.current.finish();
-          setProviderProgress(null);
-          const status = asString(e.status) ?? "completed";
-          const reason = asString(e.reason);
-          const finalText = asString(e.text);
-          const needsFinal = !assistantSeenRef.current && !!finalText;
-          const recovery = recoverableRequest(status, turnPromptRef.current);
-          setBlocks((prev) => {
-            const next: Block[] = closeReasoning(prev).map((b) => b.kind === "assistant" ? { ...b, open: false }
-              : b.kind === "tool" && b.status === "running" ? { ...b, status } : b);
-            if (needsFinal) next.push({ id: ++idRef.current, kind: "assistant", text: finalText!, open: false });
-            if (status === "failed" || status === "blocked" || status === "cancelled") {
-              return [
-                ...next,
-                {
-                  id: ++idRef.current,
-                  kind: "notice",
-                  text: status === "cancelled" ? `Stopped.${reason ? ` ${reason}` : ""}` : reason || "The turn failed without an error description. Try again or check the terminal.",
-                  tone: status === "cancelled" ? ("info" as const) : ("error" as const),
-                  recovery,
-                },
-              ];
-            }
-            return next;
-          });
-          setRunning(false);
-          runningRef.current = false;
-          setActivity("");
-          setStatus(status === "completed" ? { kind: "done" } : status === "failed" || status === "blocked"
-            ? { kind: "error", message: reason || "Turn failed" } : { kind: "idle" });
-          break;
-        }
-        case "tool_start": {
-          const taskId = asString(e.task_id);
-          const name = asString(e.name) ?? "tool";
-          const detail = asString((e as any).detail);
-          if (!taskId) break;
-          if (runningRef.current) {
-            setProviderProgress(null);
-            const liveMsg = detail ? `${friendlyTool(name)}: ${detail}` : `Running ${friendlyTool(name)}…`;
-            setActivity(liveMsg);
-            setStatus({ kind: 'running', detail: liveMsg });
-          }
-          setBlocks((prev) => {
-            if (prev.some((b) => b.kind === "tool" && b.taskId === taskId)) return prev;
-            return [
-              ...closeReasoning(prev),
-              { id: ++idRef.current, kind: "tool", taskId, name, detail, status: "running", output: "", startedAt: Date.now() },
-            ];
-          });
-          break;
-        }
-        case "tool_policy": {
-          const taskId = asString(e.task_id);
-          const decision = asString(e.decision) ?? "";
-          if (!taskId || !decision) break;
-          setBlocks((prev) =>
-            prev.map((b) => (b.kind === "tool" && b.taskId === taskId ? { ...b, policy: decision } : b)),
-          );
-          break;
-        }
-        case "tool_delta": {
-          const taskId = asString(e.task_id);
-          const text = asString(e.text) ?? "";
-          if (!taskId || !text) break;
-          setBlocks((prev) =>
-            prev.map((b) => (b.kind === "tool" && b.taskId === taskId ? { ...b, output: boundedOutput(b.output + text) } : b)),
-          );
-          break;
-        }
-        case "tool_end": {
-          const taskId = asString(e.task_id);
-          const status = asString(e.status) ?? "completed";
-          const reason = asString(e.reason);
-          if (!taskId) break;
-          const now = Date.now();
-          setBlocks((prev) =>
-            prev.map((b) =>
-              b.kind === "tool" && b.taskId === taskId
-                ? {
-                    ...b,
-                    status,
-                    reason,
-                    durationMs: b.startedAt ? Math.max(1, now - b.startedAt) : b.durationMs,
-                  }
-                : b,
-            ),
-          );
-          break;
-        }
-        case "tool_result": {
-          const text = asString(e.text) ?? "";
-          if (!text) break;
-          const taskId = asString(e.task_id);
-          setBlocks((prev) => {
-            if (taskId && prev.some((b) => b.kind === "tool" && b.taskId === taskId)) {
-              return prev.map((b) =>
-                b.kind === "tool" && b.taskId === taskId
-                  ? { ...b, result: boundedOutput(b.result ? `${b.result}\n${text}` : text) }
-                  : b,
-              );
-            }
-            const name = asString(e.call_id) ?? "tool";
-            return [
-              ...prev,
-              {
-                id: ++idRef.current,
-                kind: "tool",
-                taskId: taskId ?? `detached-${idRef.current}`,
-                name,
-                status: "completed",
-                output: "",
-                result: text,
-              },
-            ];
-          });
-          break;
-        }
-        case "bot_identity": { setBot(e.bot as unknown as BotIdentity); break; }
-        case "todos": {
-          const items = Array.isArray(e.items) ? (e.items as TodoEntry[]) : [];
-          setTodos(items.filter((t) => t && typeof t.text === "string"));
-          break;
-        }
-        case "approval": {
-          const summary = asString(e.summary) ?? "approval requested";
-          const tool = asString(e.tool);
-          const status = asString(e.status) ?? "requested";
-          setBlocks((prev) => [...prev, { id: ++idRef.current, kind: "approval", tool, summary, status }]);
-          break;
-        }
-        case "notice": {
-          const text = asString(e.text) ?? "";
-          if (text) {
-            setBlocks((prev) => [...prev, { id: ++idRef.current, kind: "notice", text, tone: "info" }]);
-          }
-          break;
-        }
-        case "provider_progress": {
-          if (!runningRef.current) break;
-          const progress = e.progress as unknown as ProviderProgress;
-          setProviderProgress(progress);
-          setActivity(progressMessage(progress, provider));
-          setStatus({ kind: "running", detail: progressMessage(progress, provider) });
-          break;
-        }
-        case "activity": {
-          // Fleeting progress detail for the running indicator. Guarded by
-          // the live running flag so a late duplicate can never flip an
-          // idle tab back to running.
-          if (!runningRef.current) break;
-          const text = asString(e.text) ?? "";
-          if (!text) break;
-          setActivity(text);
-          setStatus({ kind: "running", detail: text });
-          break;
-        }
-        default:
-          break;
-      }
-    };
-
-    const setup = (async () => {
-      try {
-        await destroyRef.current;
-        if (disposed) return;
-        unlisten = await listen<AgentEventEnvelope>("agent-event", (e) => {
-          if (hydrating) { buffered.push(e.payload); if (buffered.length > 8000) buffered.shift(); }
-          else applyEvent(e.payload);
-        });
-        // The listener above filters by session id; register after attaching
-        // so no event from our own session can slip past.
-        if (disposed) return;
-        const info = await invoke<NewInfo>("agent_new", { id: nativeId, workspace, tabId: sessionId, provider, options: optionsRef.current, resume: !restarting, botId:botId||null,taskId:taskId||null,skillIds:skillIdsRef.current });
-        nativeId = info.id || nativeId;
-        if (!disposed) {
-          replaying = true;
-          if (info.truncated) applyEvent({ id: nativeId, event: { kind: "notice", text: "Earlier display history was trimmed to keep recovery fast. The provider’s saved conversation is still used when continuing." } });
-          for (const event of info.restored || []) applyEvent({ id: nativeId, event });
-          if (info.live) applyEvent({id:nativeId,event:{kind:'queue_state',queue:info.live.queue,running:info.live.running}});
-          replaying = false;
-          hydrating = false;
-          for (const envelope of buffered) if (!info.live || (envelope.seq ?? Infinity) > info.live.revision) applyEvent(envelope);
-          buffered.length = 0;
-          nativeIdRef.current = nativeId;
-          setAttachedTerminal(!!info.live?.terminal);
-          if (info.live) { yoloRef.current = info.live.yolo; setYolo(info.live.yolo); }
-          // Adopt the native selection (bot defaults on a fresh session, the
-          // live selection after a WebView reload) so the picker shows truth.
-          if (Array.isArray(info.skill_ids) && JSON.stringify(info.skill_ids) !== JSON.stringify(skillIdsRef.current)) onSkillsChange(info.skill_ids);
-          else await invoke('agent_set_permissions', {id:nativeId,yolo:yoloRef.current});
-          if (disposed) return;
-          setEffective(info.workspace);
-          setWorkspaceNotice(info.workspace_notice || null);
-          // A late registration must not replace a path the user just typed
-          // or selected while the provider was starting.
-          if (workspaceDraftRevision.current === draftRevision) setDraft(info.workspace);
-          setReady(true);
-          // Replay already established the last turn's outcome. Keep failed
-          // and completed states visible when reopening a conversation.
-          if (lastStatusRef.current.kind === 'starting') setStatus({ kind: "idle" });
-          onWorkspace(sessionId, info.workspace);
-        }
-      } catch (err) {
-        if (!disposed) {
-          const message = err instanceof Error ? err.message : String(err);
-          setStatus({ kind: "error", message });
-          setBlocks((prev) => [...prev, { id: ++idRef.current, kind: "notice", text: message, tone: "error" }]);
-        }
-      } finally {
-        if (!disposed) setInitializing(false);
-      }
-    })();
-
-    return () => {
-      disposed = true;
-      nativeIdRef.current = null;
-      unlisten?.();
-      destroyRef.current = setup.then(async () => {
-        unlisten?.();
-        await invoke("agent_destroy", { id: nativeId });
-      }).catch(() => {});
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, sessionKey, workspace, retry, provider,botId,taskId]);
+  useAgentSession({
+    sessionId,
+    sessionKey,
+    workspace,
+    retry,
+    provider,
+    botId,
+    taskId,
+    optionsRef,
+    skillIdsRef,
+    setStatus,
+    onWorkspace,
+    onTitle,
+    onSkillsChange,
+    state: {
+      setInitializing, setBlocks, setCorrection, setTodos, setInput, setRunning, setQueue,
+      setHistIdx, setShowLatest, setMemoryUsage, setPackUsage, setUsage, setLimits, setActivity,
+      setProviderProgress, setReady, setBot, setTurnEpoch, setAttachedTerminal, setYolo,
+      setEffective, setWorkspaceNotice, setDraft,
+    },
+    refs: {
+      workspaceDraftRevision, identityRef, nativeIdRef, idRef, runningRef, queueRef,
+      assistantSeenRef, turnPromptRef, optimisticPromptRef, historyRef, stickRef,
+      clientMeasurementRef, titleAssignedRef, turnStartRef, destroyRef, lastStatusRef, yoloRef,
+    },
+  });
 
   // Focus requests from App (palette / Ctrl+L), targeted by session id.
   useEffect(() => {
@@ -1506,11 +900,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
               type="button"
               className={`cv-tools-chip${runningToolCount > 0 ? " busy" : ""}`}
               title="Inspect tool calls, parameters, and execution output in Mission Dashboard"
-              onClick={() => {
-                setChatMode("split");
-                setDashboardTabReq(r => ({ tab: "activity", seq: (r?.seq ?? 0) + 1 }));
-                try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-              }}
+              onClick={openActivityDashboard}
             >
               <Icon name="terminal" size={12} />
               <span>
@@ -1525,11 +915,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
               type="button"
               className="cv-diff-chip"
               title="Inspect changed files and live diffs"
-              onClick={() => {
-                setChatMode("split");
-                setDashboardTabReq(r => ({ tab: "diff", seq: (r?.seq ?? 0) + 1 }));
-                try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-              }}
+              onClick={openDiffDashboard}
             >
               <Icon name="diff" size={13} />
               <span>{gitChangedCount} {gitChangedCount === 1 ? "file" : "files"} changed</span>
@@ -1540,10 +926,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             <button
               type="button"
               className={chatMode === "stream" ? "active" : ""}
-              onClick={() => {
-                setChatMode("stream");
-                try { localStorage.setItem("velum:chat-mode", "stream"); } catch {}
-              }}
+              onClick={() => setChatMode("stream")}
               title="Stream mode: Focused dialogue stream"
             >
               <Icon name="chat" size={13} />
@@ -1552,10 +935,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             <button
               type="button"
               className={chatMode === "split" ? "active" : ""}
-              onClick={() => {
-                setChatMode("split");
-                try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-              }}
+              onClick={() => setChatMode("split")}
               title="Split Studio: Dialogue + Live Mission Dashboard & Diff"
             >
               <Icon name="split" size={13} />
@@ -1564,10 +944,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             <button
               type="button"
               className={chatMode === "dashboard" ? "active" : ""}
-              onClick={() => {
-                setChatMode("dashboard");
-                try { localStorage.setItem("velum:chat-mode", "dashboard"); } catch {}
-              }}
+              onClick={() => setChatMode("dashboard")}
               title="Dashboard mode: Full-screen Mission Control & Diff inspector"
             >
               <Icon name="board" size={13} />
@@ -1581,88 +958,22 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
         <div className="chat-stream-column">
           <div ref={scrollRef} className="chat-scroll" onScroll={onScroll}>
             {blocks.length === 0 && interactions.requests.length === 0 && (
-              <div className="chat-empty">
-                <div className="welcome-mark">{bot ? <BotAvatar bot={bot} size={64} status={orbStatus} /> : <VelumMark size={64} status={orbStatus} />}</div>
-                <div className="chat-empty-status">
-                  <span className="chat-empty-chip">
-                    <Icon name="chat" size={12} />
-                    <span>{providerNames[provider]} · {options.model || "Default model"}</span>
-                  </span>
-                  {effective && (
-                    <span className="chat-empty-chip" title={effective}>
-                      <Icon name="folder" size={12} />
-                      <span>{projectName(effective)}</span>
-                    </span>
-                  )}
-                  {gitChangedCount > 0 && (
-                    <button
-                      type="button"
-                      className="chat-empty-chip clickable"
-                      onClick={() => {
-                        setChatMode("split");
-                        setDashboardTabReq(r => ({ tab: "diff", seq: (r?.seq ?? 0) + 1 }));
-                        try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-                      }}
-                    >
-                      <Icon name="diff" size={12} />
-                      <span>{gitChangedCount} uncommitted</span>
-                    </button>
-                  )}
-                  {swarmEnabled && (
-                    <span className="chat-empty-chip accent">
-                      <Icon name="layers" size={12} />
-                      <span>Swarm · {swarmTargets.length} targets</span>
-                    </span>
-                  )}
-                </div>
-                <span className="welcome-eyebrow">From an idea to something real</span>
-                <h2>{bot ? `${bot.name}, ready to help.` : 'What are we building?'}</h2>
-                <p>Describe what you want to make. Or choose a starting point and make the prompt your own.</p>
-                <div className="chat-starters">
-                  {getBotStarters(bot).map((s) => (
-                    <button
-                      key={s.label}
-                      type="button"
-                      className="starter-btn"
-                      disabled={!ready || running || applying || (input ? input.length + 2 + s.prompt.length : s.prompt.length) > 64000}
-                      onClick={() => { const next = inputRef.current ? `${inputRef.current}\n\n${s.prompt}` : s.prompt; if(next.length > 64000) return; inputRef.current=next; setInput(next); setHistIdx(null); composerRef.current?.focus(); }}
-                    >
-                      <span className="starter-icon"><Icon name={s.icon} size={21} /></span>
-                      <strong>{s.label}</strong>
-                      <span>{s.description}</span>
-                      <Icon name="arrow" className="starter-arrow" size={15} />
-                    </button>
-                  ))}
-                </div>
-                {!bot && (
-                  <div className="chat-quick-workflows">
-                    <span className="chat-quick-label">Quick start:</span>
-                    {[
-                      { label: "/review", prompt: "/review Inspect recent uncommitted changes for bugs, edge cases, and regressions." },
-                      { label: "/test", prompt: "/test Run the project test suite and fix any failures." },
-                      { label: "/swarm", prompt: "/swarm Split this task across parallel worker models via run_swarm and synthesize the results: " },
-                      { label: "/bug", prompt: "/bug Diagnose and fix the root cause of this issue: " },
-                    ].map((wf) => (
-                      <button
-                        key={wf.label}
-                        type="button"
-                        className="chat-workflow-chip"
-                        disabled={!ready || running || applying}
-                        onClick={() => {
-                          const next = inputRef.current ? `${inputRef.current}\n\n${wf.prompt}` : wf.prompt;
-                          if (next.length > 64000) return;
-                          inputRef.current = next;
-                          setInput(next);
-                          setHistIdx(null);
-                          composerRef.current?.focus();
-                        }}
-                      >
-                        {wf.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <ChatWelcome
+                bot={bot}
+                orbStatus={orbStatus}
+                provider={provider}
+                model={options.model}
+                workspace={effective}
+                gitChangedCount={gitChangedCount}
+                swarmEnabled={swarmEnabled}
+                swarmTargets={swarmTargets}
+                ready={ready}
+                running={running}
+                applying={applying}
+                draftLength={input.length}
+                onInsert={insertDraft}
+                onOpenDiff={openDiffDashboard}
+              />
             )}
             {hiddenRows > 0 && (
               <button
@@ -1680,95 +991,13 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             )}
             {visibleRows.map((row) => {
               if (row.kind === 'activity_group') {
-                const tools = row.items.filter((item): item is Extract<Block,{kind:'tool'}> => item.kind === 'tool');
-                if (!tools.length) {
-                  return <Fragment key={`activity-${row.id}`}>{row.items.map((item) => item.kind === 'reasoning' ? <ReasoningBlock key={item.id} block={item} /> : null)}</Fragment>;
-                }
-                const current = lastMatch(tools,tool=>statusTone(tool.status)==='busy');
-                const currentDetail = current?.detail || (current ? extractToolSnippet(current.name, current.output, current.result) : undefined);
-                const currentSummary = current
-                  ? currentDetail
-                    ? `${friendlyTool(current.name)}: ${currentDetail}`
-                    : `${friendlyTool(current.name)} in progress`
-                  : '';
-
-                const openThought = lastMatch(
-                  row.items.filter((item): item is Extract<Block, { kind: 'reasoning' }> => item.kind === 'reasoning'),
-                  (r) => r.open && Boolean(r.text.trim())
-                );
-                const thoughtPreview = openThought
-                  ? (openThought.text.trim().split('\n').filter(Boolean).pop() ?? '').slice(0, 88)
-                  : undefined;
-
-                const fileMap = new Map<string, ActivityFileChip>();
-                const catCounts = new Map<string, number>();
-                let swarmWorkers = 0;
-                let swarmActive = 0;
-
-                for (const t of tools) {
-                  const cat = toolCategory(t.name);
-                  catCounts.set(cat, (catCounts.get(cat) ?? 0) + 1);
-
-                  const p = extractToolFilePath(t);
-                  if (p) {
-                    const mutated = MUTATING_FILE_TOOLS.has(t.name);
-                    const d = t.input ? editDiff(t.name, t.input) : null;
-                    const ds = d ? getDiffStats(d) : null;
-                    const prev = fileMap.get(p);
-                    fileMap.set(p, {
-                      path: p,
-                      mutated: Boolean(prev?.mutated || mutated),
-                      additions: (prev?.additions ?? 0) + (ds?.additions ?? 0),
-                      deletions: (prev?.deletions ?? 0) + (ds?.deletions ?? 0),
-                    });
-                  }
-
-                  if (SWARM_TOOL_NAMES.has(t.name)) {
-                    const cards = extractSwarmCards(t.name, [t.output, t.result].filter(Boolean).join('\n'));
-                    swarmWorkers += Math.max(cards.length, t.name.includes('run_swarm') ? 2 : 1);
-                    if (statusTone(t.status) === 'busy') swarmActive++;
-                  }
-                }
-
-                const touchedFiles = Array.from(fileMap.values())
-                  .sort((a, b) => Number(b.mutated) - Number(a.mutated))
-                  .slice(0, 4);
-
-                const catLabels: Record<string, string> = {
-                  file: 'Files',
-                  shell: 'Shell',
-                  search: 'Search',
-                  git: 'Git',
-                  mcp: 'MCP',
-                };
-                const categoryBadges: ActivityCategoryBadge[] = Array.from(catCounts.entries()).map(([key, count]) => ({
-                  key,
-                  label: catLabels[key] ?? key,
-                  count,
-                }));
-
                 return (
-                  <AgentActivity
+                  <ActivityGroup
                     key={`activity-${row.id}`}
-                    count={tools.length}
-                    current={currentSummary}
-                    failed={tools.some(tool=>['failed','blocked','rejected'].includes(tool.status))}
-                    stopped={tools.some(tool=>tool.status==='cancelled')}
-                    busy={!!current}
-                    touchedFiles={touchedFiles}
-                    categoryBadges={categoryBadges}
-                    thoughtPreview={thoughtPreview}
-                    swarmSummary={swarmWorkers > 0 ? { workers: swarmWorkers, active: swarmActive } : undefined}
+                    items={row.items}
                     onInspectFile={inspectFile}
-                    onOpenDashboard={() => {
-                      setChatMode("split");
-                      setDashboardTabReq(r => ({ tab: "activity", seq: (r?.seq ?? 0) + 1 }));
-                      try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-                    }}
-                  >
-                    {row.items.map((item) => item.kind === 'tool' ? <ToolBlock key={item.id} block={item} onInspectFile={inspectFile} />
-                      : item.kind === 'reasoning' ? <ReasoningBlock key={item.id} block={item} /> : null)}
-                  </AgentActivity>
+                    onOpenDashboard={openActivityDashboard}
+                  />
                 );
               }
               const b = row.block;
@@ -2185,30 +1414,17 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
           totalTools={toolBlocks.length}
           runningTools={runningToolCount}
           disabled={!ready}
-          onOpenActivity={() => {
-            setChatMode("split");
-            setDashboardTabReq((r) => ({ tab: "activity", seq: (r?.seq ?? 0) + 1 }));
-            try { localStorage.setItem("velum:chat-mode", "split"); } catch {}
-          }}
+          onOpenActivity={openActivityDashboard}
         />
         <SwarmPicker
           provider={provider}
           enabled={swarmEnabled}
           targets={swarmTargets}
           disabled={!ready || running}
-          onToggleEnabled={(next) => {
-            setSwarmEnabled(next);
-            try { localStorage.setItem("velum:swarm-enabled", next ? "1" : "0"); } catch {}
-          }}
-          onChangeTargets={(next) => {
-            setSwarmTargets(next);
-            try { localStorage.setItem("velum:swarm-targets", JSON.stringify(next)); } catch {}
-          }}
+          onToggleEnabled={setSwarmEnabled}
+          onChangeTargets={setSwarmTargets}
           onInsertAction={(prefix, autoEnable) => {
-            if (autoEnable) {
-              setSwarmEnabled(true);
-              try { localStorage.setItem("velum:swarm-enabled", "1"); } catch {}
-            }
+            if (autoEnable) setSwarmEnabled(true);
             const cur = inputRef.current.trim();
             const next = cur ? `${prefix}${cur}` : prefix;
             inputRef.current = next;
@@ -2331,10 +1547,7 @@ export default function ChatView({ provider, options, initialWorkspace, sessionI
             selectedDiffFile={selectedDiffFile}
             onSelectDiffFile={setSelectedDiffFile}
             requestedTab={dashboardTabReq}
-            onClose={() => {
-              setChatMode("stream");
-              try { localStorage.setItem("velum:chat-mode", "stream"); } catch {}
-            }}
+            onClose={() => setChatMode("stream")}
             onInsertDraft={(text) => {
               const next = inputRef.current ? `${inputRef.current}\n\n${text}` : text;
               if (next.length > 64000) return;
