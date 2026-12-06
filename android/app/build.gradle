@@ -8,8 +8,8 @@ android {
         applicationId 'com.velumix.musecode.phone'
         minSdk 26
         targetSdk 36
-        versionCode 34
-        versionName '0.7.64'
+        versionCode 35
+        versionName '0.7.65'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     signingConfigs {
