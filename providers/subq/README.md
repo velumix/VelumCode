@@ -20,9 +20,19 @@ OpenAI-compatible Chat Completions API over HTTPS.
 - API key order: `$SUBQ_API_KEY`, then `$VELUM_SUBQ_KEY_FILE` (the
   `subq.json` Velum Settings writes — the key is passed only to this
   process), then `~/.subq/config.json` (`{"api_key": "…"}`).
-- Scope: chat/reasoning only. The bridge does not run files or shell tools;
-  for tool-using SubQ work, OpenCode's built-in SubQ connection remains an
-  option under the OpenCode provider.
+- Scope: chat/reasoning only. The bridge does not run files or shell tools.
+
+With file/shell tools, run the same models under the **OpenCode** provider:
+`scripts\install-subq.ps1` also registers a `subq` provider in
+`~/.config/opencode/opencode.json` (OpenAI-compatible, base URL
+`https://api.subq.ai/v1`, models `subq/subq-savant-1.4` and
+`subq/subq-savant-latest`). Its `apiKey` is `{env:SUBQ_API_KEY}`, and Velum
+passes the key saved in its SubQ settings to OpenCode launches, so the one
+stored key serves both routes. Two caveats: OpenCode resolves `{env:…}` in
+its background service, so a service started before the key existed must be
+restarted once (quit OpenCode; it respawns on the next run); and in Velum,
+pick provider **OpenCode** with model `subq/subq-savant-1.4` — not the
+chat-only **SubQ** provider.
 
 Install (Windows):
 

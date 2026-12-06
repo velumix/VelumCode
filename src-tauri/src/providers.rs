@@ -278,6 +278,13 @@ pub fn exec_command(
             if yolo {
                 cmd.arg("--auto");
             }
+            // The key saved for the SubQ bridge also feeds OpenCode: the
+            // user's `subq` OpenCode provider references
+            // `{env:SUBQ_API_KEY}`, so SubQ models run with OpenCode's
+            // file/shell tools without a second copy of the key.
+            if let Some(key) = crate::subq::effective_key() {
+                cmd.env("SUBQ_API_KEY", key);
+            }
             cmd.stdin(std::fs::File::open(prompt).map_err(|e| e.to_string())?);
         }
         Provider::MiMo => {
@@ -552,6 +559,50 @@ mod tests {
             .expect("--session expected");
         assert_eq!(yolo_args[ses_at + 1], "ses_fixture");
         std::fs::remove_file(prompt).unwrap();
+    }
+    #[test]
+    fn opencode_launch_carries_saved_subq_key() {
+        // Serializes against other tests that read SUBQ_API_KEY.
+        static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = ENV_LOCK.lock().unwrap();
+        let previous = std::env::var_os("SUBQ_API_KEY");
+        std::env::set_var("SUBQ_API_KEY", "test-key-for-opencode-env");
+        let prompt =
+            std::env::temp_dir().join(format!("velum-oc-env-{}.txt", uuid::Uuid::new_v4()));
+        std::fs::write(&prompt, "probe").unwrap();
+        let workspace = std::env::temp_dir();
+        let opts = crate::provider_models::RunOptions {
+            model: "subq/subq-savant-1.4".into(),
+            reasoning: String::new(),
+        };
+        let cmd = exec_command(
+            Provider::OpenCode,
+            Path::new("opencode.exe"),
+            "",
+            &workspace,
+            &prompt,
+            false,
+            &opts,
+        )
+        .unwrap();
+        let envs: Vec<_> = cmd
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert!(envs.contains(&(
+            "SUBQ_API_KEY".into(),
+            Some("test-key-for-opencode-env".into())
+        )));
+        std::fs::remove_file(prompt).unwrap();
+        match previous {
+            Some(value) => std::env::set_var("SUBQ_API_KEY", value),
+            None => std::env::remove_var("SUBQ_API_KEY"),
+        }
     }
     #[test]
     fn mimo_builds_run_json_with_model_session_and_yolo() {
