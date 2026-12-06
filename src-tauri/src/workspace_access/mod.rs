@@ -184,9 +184,10 @@ pub fn failure(text: &str) -> Option<(Status, &'static str, &'static str)> {
             "The probe path was not found in this execution environment.",
             "path_not_found",
         ))
-    } else if lower.contains("categoryinfo")
-        || lower.contains("fullyqualifiederrorid")
-        || lower.contains("exception")
+    } else if !only_native_command_errors(text)
+        && (lower.contains("categoryinfo")
+            || lower.contains("fullyqualifiederrorid")
+            || lower.contains("exception"))
     {
         Some((
             Status::Fail,
@@ -198,12 +199,28 @@ pub fn failure(text: &str) -> Option<(Status, &'static str, &'static str)> {
     }
 }
 
+/// PowerShell wraps stderr from native processes (cargo, git, npm progress)
+/// in an error record when the caller merges streams. `NativeCommandError` is
+/// that wrapper, not a PowerShell failure: the native exit code is the signal.
+fn only_native_command_errors(text: &str) -> bool {
+    let ids: Vec<&str> = text
+        .lines()
+        .filter_map(|line| {
+            line.trim_start()
+                .strip_prefix("+ FullyQualifiedErrorId :")
+                .map(str::trim)
+        })
+        .collect();
+    !ids.is_empty() && ids.iter().all(|id| id.starts_with("NativeCommandError"))
+}
+
 pub fn powershell_error(text: &str) -> bool {
     text.lines()
         .any(|line| line.trim_start().starts_with("+ CategoryInfo"))
         && text
             .lines()
             .any(|line| line.trim_start().starts_with("+ FullyQualifiedErrorId"))
+        && !only_native_command_errors(text)
 }
 
 pub struct OperationFailure {

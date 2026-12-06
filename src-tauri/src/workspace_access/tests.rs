@@ -222,6 +222,31 @@ fn powershell_errors_override_success_marker_and_exit_zero() {
     probe.finish();
     fs::remove_dir(root).unwrap();
 }
+#[test]
+fn native_command_stderr_is_not_a_powershell_failure() {
+    // Shape PowerShell produces for `cargo check 2>&1`: cargo's progress goes
+    // to stderr, PowerShell wraps it, and the native exit code stays 0.
+    let text = "cargo :    Compiling velum-code v0.7.64\n\
+                At line:1 char:1\n\
+                + cargo check 2>&1\n\
+                + ~~~~~~~~~~~~~~~\n\
+                    + CategoryInfo          : NotSpecified: (   Compiling velum-code v0.7.64:String) [], RemoteException\n\
+                    + FullyQualifiedErrorId : NativeCommandError";
+    assert!(!powershell_error(text));
+    assert_eq!(failure(text), None);
+}
+
+#[test]
+fn native_wrapper_does_not_mask_a_real_powershell_error() {
+    let native = "    + CategoryInfo          : NotSpecified: (progress:String) [], RemoteException\n\
+                  + FullyQualifiedErrorId : NativeCommandError";
+    let real = "    + CategoryInfo          : PermissionDenied: (C:\\secret) [Get-ChildItem], UnauthorizedAccessException\n\
+                + FullyQualifiedErrorId : UnauthorizedAccessException";
+    let text = format!("{native}\n{real}");
+    assert!(powershell_error(&text));
+    assert!(failure(&text).is_some());
+}
+
 #[cfg(windows)]
 #[test]
 fn real_powershell_nonterminating_error_exits_zero() {
